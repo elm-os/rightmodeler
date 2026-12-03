@@ -76,8 +76,10 @@ cost less, refusal reasons, estimates, gates) stays exact and keeps "cheaper".
     holds on Linux and macOS, and the Windows binary is for development.
   - Instrumentation: OTLP from any OpenTelemetry SDK; spans from OpenInference, OpenLLMetry, the
     Vercel AI SDK, MLflow and Pydantic AI, mapped as they arrive; SDKs for TypeScript, Python, Go
-    and Rust (agent helpers plus an MCP server wrapper, in the repository); and a proxy that records
-    an MCP server's calls with no code changes and forwards its traffic unchanged.
+    and Rust (agent helpers plus an MCP server wrapper; the TypeScript SDK installs from npm as
+    `@elm-os/crucible`, the Python SDK from the GitHub release, the Rust SDK from the repository at
+    the release tag, and the Go SDK by its module path); and a proxy that records an MCP server's
+    calls with no code changes and forwards its traffic unchanged.
   - What it does: traces, spans, sessions and users, with a timeline and an agent graph; cost,
     tokens and latency, with dashboards to chart them; full-text search; MCP call records; MCP
     analytics (servers, tools, errors, clients, users, sessions, operations, deploys and deploy
@@ -260,7 +262,8 @@ both; Crucible on GitHub; the quickstart.
 - That the hosted agent is available or in early access.
 - That Crucible is in development, a preview, planned or coming soon.
 - Crucible features its main branch does not have: ClickHouse Cloud, OTLP logs or metrics, or
-  registry packages. Add each when it ships.
+  PyPI or crates.io packages (only the TypeScript SDK is on a registry, npm). Add each when it
+  ships.
 - Crucible performance numbers, including how fast MCP analytics answers over long windows,
   customers or pricing, a hosted Crucible, a comparison of Crucible with other products, or that
   Crucible was copied from, based on or remade from anything.

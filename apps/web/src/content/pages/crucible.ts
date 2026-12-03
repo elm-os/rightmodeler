@@ -164,7 +164,7 @@ Open-source, self-hosted observability and analytics for AI agents and MCP serve
 
 ### How do I send it data?
 
-Send OTLP traces over HTTP, as protobuf or JSON, or over gRPC, from any OpenTelemetry SDK or exporter. Spans from OpenInference, OpenLLMetry, the Vercel AI SDK, MLflow and Pydantic AI are mapped as they arrive. Crucible's SDKs for ${sdkGuideLinks} add agent helpers and an MCP server wrapper, and the MCP proxy records an MCP server's calls with no code changes and forwards its traffic unchanged.
+Send OTLP traces over HTTP, as protobuf or JSON, or over gRPC, from any OpenTelemetry SDK or exporter. Spans from OpenInference, OpenLLMetry, the Vercel AI SDK, MLflow and Pydantic AI are mapped as they arrive. Crucible's SDKs for ${sdkGuideLinks} add agent helpers and an MCP server wrapper, and the MCP proxy records an MCP server's calls with no code changes and forwards its traffic unchanged. The TypeScript SDK installs from npm with npm install @elm-os/crucible, the Python SDK from the GitHub release, the Rust SDK from the repository at the release tag, and the Go SDK by its module path.
 
 ### How do I install it?
 
