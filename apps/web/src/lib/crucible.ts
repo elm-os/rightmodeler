@@ -7,7 +7,7 @@ import { CRUCIBLE_REPO_URL } from "@/lib/site";
 // Compose file pinned to a release uses only the settings that release knows, and the start command pins the image of
 // the same release, so a later `docker compose pull` stays on it. Prose on the site names no version, so only this
 // constant changes.
-export const CRUCIBLE_RELEASE_TAG = "v0.1.3";
+export const CRUCIBLE_RELEASE_TAG = "v0.1.4";
 
 // The release's image, the tag without its leading v, as the quickstart writes it to .env.
 const CRUCIBLE_IMAGE = `ghcr.io/elm-os/crucible:${CRUCIBLE_RELEASE_TAG.replace(/^v/, "")}`;
