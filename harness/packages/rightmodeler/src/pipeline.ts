@@ -6882,11 +6882,12 @@ interface ReportData {
 interface CostsMoreRow {
   familyId: string;
   candidateId: string;
-  recordedModels: string[];
+  // Each distinct recorded model with its own blended list price, so every
+  // number in the row sits beside the model it belongs to.
+  recordedModels: { modelId: string; usdPerMillion: number | null }[];
   decision: string;
   split: "shortlist" | "holdout";
   candidateUsdPerMillion: number;
-  recordedUsdPerMillion: number;
   candidateCostPerCaseUsd: number | null;
   recordedCostPerCaseUsd: number | null;
   preference?: PreferenceReadout;
@@ -7570,18 +7571,32 @@ function costsMoreRows(
 ): CostsMoreRow[] {
   return families.flatMap((family) => {
     const recordedModels = [
-      ...new Set(
+      ...new Map(
         plan.steps
           .filter((step) => step.family === family.familyId)
-          .flatMap(
-            ({ stepId, currentModel }) =>
-              candidates.find((assignment) => assignment.stepId === stepId)
-                ?.resolvedCurrentModelId ??
-              currentModel ??
-              [],
-          ),
-      ),
-    ].sort(compareText);
+          .flatMap(({ stepId, currentModel }) => {
+            const assignment = candidates.find(
+              (entry) => entry.stepId === stepId,
+            );
+            const modelId = assignment?.resolvedCurrentModelId ?? currentModel;
+            if (modelId === null || modelId === undefined) return [];
+            const price = blendedPrice({
+              pricing: assignment?.currentPricing ?? null,
+            });
+            const recorded = {
+              modelId,
+              usdPerMillion: price === null ? null : usdPerMillion(price),
+            };
+            return [
+              [`${modelId} ${recorded.usdPerMillion}`, recorded] as const,
+            ];
+          }),
+      ).values(),
+    ].sort(
+      (left, right) =>
+        compareText(left.modelId, right.modelId) ||
+        (left.usdPerMillion ?? -1) - (right.usdPerMillion ?? -1),
+    );
     const row = (
       candidateId: string,
       decision: string,
@@ -7602,7 +7617,6 @@ function costsMoreRows(
               decision,
               split,
               candidateUsdPerMillion: prices.candidateUsdPerMillion,
-              recordedUsdPerMillion: prices.recordedUsdPerMillion,
               candidateCostPerCaseUsd: measured?.winnerCostPerCaseUsd ?? null,
               recordedCostPerCaseUsd: measured?.incumbentCostPerCaseUsd ?? null,
               ...(preference === undefined ? {} : { preference }),
@@ -7677,13 +7691,13 @@ export function candidateSections(
       : [
           "## Candidates that cost more than the recorded model",
           "",
-          "Report only. These candidates have a higher list price than the recorded model, so rightmodeler replays, judges and reports them but does not open a pull request for them, and apply refuses with candidate_costs_more. To make the change, edit the model identifier by hand. The judge preference is the judge's opinion: on each case where the candidate's answer was not judged equivalent to the accepted output, a judge from another vendor was shown the request and both answers under neutral labels, in both orders, and asked which serves the request better. It is asked only on those cases, so it says nothing about the rest. It is not ground truth and not a release gate.",
+          "Report only. These candidates have a higher list price than the recorded model, so rightmodeler replays, judges and reports them but does not open a pull request for them, and apply refuses with candidate_costs_more. To make the change, edit the model identifier by hand. List prices are blended USD per million tokens, input weighted three to one over output. The judge preference is the judge's opinion: on each case where the candidate's answer was not judged equivalent to the accepted output, a judge from another vendor was shown the request and both answers under neutral labels, in both orders, and asked which serves the request better. It is asked only on those cases, so it says nothing about the rest. It is not ground truth and not a release gate.",
           "",
-          "| Family | Candidate | Recorded model | Decision | List price, candidate vs recorded | Measured $/case, candidate vs recorded | Judge | Judge preference on differing cases (held-out half) |",
+          "| Family | Candidate | Recorded model (list price) | Decision | Candidate list price | Measured $/case, candidate vs recorded | Judge | Judge preference on differing cases (held-out half) |",
           "| --- | --- | --- | --- | --- | --- | --- | --- |",
           ...candidates.costsMore.map(
             (row) =>
-              `| ${row.familyId} | ${row.candidateId} | ${row.recordedModels.join(", ")} | ${row.decision} | ${row.candidateUsdPerMillion} vs ${row.recordedUsdPerMillion} USD per million tokens | ${formatUsdPerCase(row.candidateCostPerCaseUsd)} vs ${formatUsdPerCase(row.recordedCostPerCaseUsd)} | ${preferenceJudges(row.preference)} | ${row.split === "holdout" ? preferenceCell(row.preference) : `not run on the held-out half; shortlist half: ${preferenceCell(row.preference)}`} |`,
+              `| ${row.familyId} | ${row.candidateId} | ${row.recordedModels.map(({ modelId, usdPerMillion }) => `${modelId} (${usdPerMillion ?? "no list price"})`).join(", ")} | ${row.decision} | ${row.candidateUsdPerMillion} | ${formatUsdPerCase(row.candidateCostPerCaseUsd)} vs ${formatUsdPerCase(row.recordedCostPerCaseUsd)} | ${preferenceJudges(row.preference)} | ${row.split === "holdout" ? preferenceCell(row.preference) : `not run on the held-out half; shortlist half: ${preferenceCell(row.preference)}`} |`,
           ),
           "",
           ...candidates.costsMore.map(

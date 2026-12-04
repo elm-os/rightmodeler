@@ -208,7 +208,7 @@ describe("report-only candidates end to end", () => {
         "\n## Candidates that cost more than the recorded model\n",
       );
       expect(text).toMatch(
-        /^\| summarize \| acme\/max-1 \| acme\/large-1, acme\/small-1 \| recommend \(report only\) \| 3 vs 0\.35 USD per million tokens \| \$[\d.]+ vs \$[\d.]+ \| none \| no differing cases \|$/mu,
+        /^\| summarize \| acme\/max-1 \| acme\/large-1 \(1\.5\), acme\/small-1 \(0\.35\) \| recommend \(report only\) \| 3 \| \$[\d.]+ vs \$[\d.]+ \| none \| no differing cases \|$/mu,
       );
 
       await expectApplyRefused(repo);

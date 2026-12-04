@@ -673,13 +673,13 @@ describe("judge preference report sections", () => {
   const screeningCaption = (adjustment: string) =>
     `Screening results, not release gates. Each candidate's agreement on the shortlist half must reach 0.75 to stay in the running. Only the cheapest candidate by list price that passes goes on to the held-out half, where the release gates apply with a lower bound adjusted for ${adjustment}. A candidate that passed the screen but was not sent to the held-out half has no release verdict; name it alone with --candidate to get one.`;
   const costsMoreCaption =
-    "Report only. These candidates have a higher list price than the recorded model, so rightmodeler replays, judges and reports them but does not open a pull request for them, and apply refuses with candidate_costs_more. To make the change, edit the model identifier by hand. The judge preference is the judge's opinion: on each case where the candidate's answer was not judged equivalent to the accepted output, a judge from another vendor was shown the request and both answers under neutral labels, in both orders, and asked which serves the request better. It is asked only on those cases, so it says nothing about the rest. It is not ground truth and not a release gate.";
+    "Report only. These candidates have a higher list price than the recorded model, so rightmodeler replays, judges and reports them but does not open a pull request for them, and apply refuses with candidate_costs_more. To make the change, edit the model identifier by hand. List prices are blended USD per million tokens, input weighted three to one over output. The judge preference is the judge's opinion: on each case where the candidate's answer was not judged equivalent to the accepted output, a judge from another vendor was shown the request and both answers under neutral labels, in both orders, and asked which serves the request better. It is asked only on those cases, so it says nothing about the rest. It is not ground truth and not a release gate.";
   const screeningHeader = [
     "| Family | Candidate | List price (USD per million tokens) | Agreement | Screen | Outcome | Judge preference on differing cases |",
     "| --- | --- | --- | --- | --- | --- | --- |",
   ];
   const costsMoreHeader = [
-    "| Family | Candidate | Recorded model | Decision | List price, candidate vs recorded | Measured $/case, candidate vs recorded | Judge | Judge preference on differing cases (held-out half) |",
+    "| Family | Candidate | Recorded model (list price) | Decision | Candidate list price | Measured $/case, candidate vs recorded | Judge | Judge preference on differing cases (held-out half) |",
     "| --- | --- | --- | --- | --- | --- | --- | --- |",
   ];
   const receipt = {
@@ -861,7 +861,7 @@ describe("judge preference report sections", () => {
       costsMoreCaption,
       "",
       ...costsMoreHeader,
-      "| fam | beta/cand | acme/large-1 | inconclusive | 2 vs 1 USD per million tokens | $0.000002 vs $0.000001 | gamma/judge | prefers candidate 2 of 4 (accepted 1, no preference 0, changed with order 0), unanswered 1; too few decisive cases to indicate a preference; candidate answer longer in 1 of the 2 |",
+      "| fam | beta/cand | acme/large-1 (1) | inconclusive | 2 | $0.000002 vs $0.000001 | gamma/judge | prefers candidate 2 of 4 (accepted 1, no preference 0, changed with order 0), unanswered 1; too few decisive cases to indicate a preference; candidate answer longer in 1 of the 2 |",
       "",
       "- fam, beta/cand (held-out half): prefers candidate h00, h01; accepted h02; unanswered h03",
       "",
@@ -886,11 +886,54 @@ describe("judge preference report sections", () => {
     const sections = candidateSections(families, data!);
     expect(sections).not.toContain("## Candidate screening (shortlist half)");
     expect(sections.slice(-4)).toEqual([
-      "| fam | beta/cand | acme/large-1 | recommend (report only) | 2 vs 1 USD per million tokens | $0.000002 vs $0.000001 | none | no differing cases |",
+      "| fam | beta/cand | acme/large-1 (1) | recommend (report only) | 2 | $0.000002 vs $0.000001 | none | no differing cases |",
       "",
       "- fam, beta/cand (held-out half): no differing cases",
       "",
     ]);
+  });
+
+  it("names each recorded model beside its own list price", async () => {
+    const { families } = await familyOutcomesFromLedger(
+      heldOutDiffering([]),
+      plan(false),
+      replay("pricier"),
+      ceilings,
+      policy,
+    );
+    // step-b records another model; its price is known, null, or left out.
+    const twoModels = {
+      ...plan(false),
+      steps: plan(false).steps.map((step) =>
+        step.stepId === "step-b"
+          ? { ...step, currentModel: "acme/small-1" }
+          : step,
+      ),
+    };
+    const row = (stepB: object) => {
+      const data = reportCandidates(
+        families,
+        twoModels,
+        replay("pricier").candidates.map(({ currentPricing, ...assignment }) =>
+          assignment.stepId === "step-b"
+            ? { ...assignment, ...stepB }
+            : { ...assignment, currentPricing },
+        ),
+        [receipt],
+        policy.passFraction,
+      );
+      return candidateSections(families, data!).at(-4);
+    };
+    expect(
+      row({ currentPricing: { input: 0.000_000_5, output: 0.000_000_1 } }),
+    ).toBe(
+      "| fam | beta/cand | acme/large-1 (1), acme/small-1 (0.4) | recommend (report only) | 2 | $0.000002 vs $0.000001 | none | no differing cases |",
+    );
+    for (const unpriced of [{ currentPricing: null }, {}]) {
+      expect(row(unpriced)).toBe(
+        "| fam | beta/cand | acme/large-1 (1), acme/small-1 (no list price) | recommend (report only) | 2 | $0.000002 vs $0.000001 | none | no differing cases |",
+      );
+    }
   });
 
   it("lists a screened-out candidate that costs more with its shortlist-half preference", async () => {
@@ -936,7 +979,7 @@ describe("judge preference report sections", () => {
       costsMoreCaption,
       "",
       ...costsMoreHeader,
-      `| fam | beta/cand | acme/large-1 | screened out | 2 vs 1 USD per million tokens | n/a vs n/a | gamma/judge | not run on the held-out half; shortlist half: ${cell} |`,
+      `| fam | beta/cand | acme/large-1 (1) | screened out | 2 | n/a vs n/a | gamma/judge | not run on the held-out half; shortlist half: ${cell} |`,
       "",
       "- fam, beta/cand (shortlist half): prefers candidate s00; accepted s01; unanswered s02, s03",
       "",
@@ -994,7 +1037,7 @@ describe("judge preference report sections", () => {
       costsMoreCaption,
       "",
       ...costsMoreHeader,
-      `| fam | beta/cand | acme/large-1 | passed; not sent to the held-out half: a cheaper candidate passed | 2 vs 1 USD per million tokens | n/a vs n/a | gamma/judge | not run on the held-out half; shortlist half: ${cell} |`,
+      `| fam | beta/cand | acme/large-1 (1) | passed; not sent to the held-out half: a cheaper candidate passed | 2 | n/a vs n/a | gamma/judge | not run on the held-out half; shortlist half: ${cell} |`,
       "",
       "- fam, beta/cand (shortlist half): prefers candidate s00",
       "",
@@ -1026,7 +1069,7 @@ describe("judge preference report sections", () => {
     const sections = candidateSections(families, data!);
     expect(sections).not.toContain("## Candidate screening (shortlist half)");
     expect(sections.slice(-4)).toEqual([
-      `| fam | beta/cand | acme/large-1 | ${families[0]!.decisionDisplay} | 2 vs 1 USD per million tokens | $0.000002 vs $0.000001 | external evaluator | not measured: an external evaluator grades this run |`,
+      `| fam | beta/cand | acme/large-1 (1) | ${families[0]!.decisionDisplay} | 2 | $0.000002 vs $0.000001 | external evaluator | not measured: an external evaluator grades this run |`,
       "",
       "- fam, beta/cand (held-out half): not measured: an external evaluator grades this run",
       "",
