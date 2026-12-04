@@ -82,14 +82,11 @@ describe("judgePreference requests", () => {
       const requests: JudgeChatRequest[] = [];
       await run(judgeFor("candidate", "candidate", requests), structured);
       expect(requests).toHaveLength(2);
-      const acceptedFirst = requests.find((request) =>
-        isAcceptedFirst(request, FIRST_ANSWER),
-      );
-      const candidateFirst = requests.find(
-        (request) => !isAcceptedFirst(request, FIRST_ANSWER),
-      );
-      expect(acceptedFirst).toBeDefined();
-      expect(candidateFirst).toBeDefined();
+      // The calls are issued in a fixed order, so a caller that records each
+      // raw response can attribute it to its order by call index.
+      const [acceptedFirst, candidateFirst] = requests;
+      expect(isAcceptedFirst(acceptedFirst!, FIRST_ANSWER)).toBe(true);
+      expect(isAcceptedFirst(candidateFirst!, FIRST_ANSWER)).toBe(false);
       for (const request of requests) {
         expect(request.model).toBe(JUDGE);
         expect(request.temperature).toBe(0);
@@ -149,13 +146,6 @@ describe("judgePreference requests", () => {
   }
 
   it("never names the roles, a model, a price or a latency in the prompt", async () => {
-    const catalogIds = [
-      JUDGE,
-      "acme/large-1",
-      "acme/small-1",
-      "openai/gpt-4o-mini",
-      "anthropic/claude-3-5-haiku",
-    ];
     for (const structured of [true, false]) {
       const requests: JudgeChatRequest[] = [];
       await run(judgeFor("accepted", "accepted", requests), structured);
@@ -175,7 +165,9 @@ describe("judgePreference requests", () => {
         ]) {
           expect(prompt).not.toMatch(new RegExp(`\\b${word}\\b`, "i"));
         }
-        for (const id of catalogIds) expect(prompt).not.toContain(id);
+        // No model id of any shape: the judge's own, or any vendor/name token.
+        expect(prompt).not.toContain(JUDGE);
+        expect(prompt).not.toMatch(/\b[a-z0-9-]+\/[a-z0-9][\w.:-]*/i);
         expect(prompt).not.toMatch(/\$|usd|price|cost|latency|\bms\b/i);
       }
     }
