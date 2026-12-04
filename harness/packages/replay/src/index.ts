@@ -4,11 +4,14 @@ export { createCodexLoginProvider } from "./codex-route.js";
 export * from "./confirm.js";
 export {
   replayModeA,
+  replayPreferences,
   toWireMessages,
   type BlockedCell,
   type RecordedCase,
   type ReplayModeAInput,
   type ReplayModeAResult,
+  type ReplayPreferencesInput,
+  type ReplayPreferencesResult,
 } from "./driver.js";
 export * from "./driver-modeb.js";
 export { detectPlanLogins, type PlanLoginStatus } from "./plan-logins.js";
