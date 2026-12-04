@@ -1,12 +1,13 @@
 import "./test-utils/hermetic-home.js";
 
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { FsStore, readLedger, reportKey } from "@rightmodeler/core";
 import { afterAll, describe, expect, it } from "vitest";
 
+import { listApprovedSwapSets } from "./pipeline.js";
 import {
   divergentAnswers,
   divergentCounts,
@@ -576,4 +577,274 @@ describe("report only on a lookup-table app", () => {
       }
     });
   }
+});
+
+// A mixed run: acme/small-1 is cheaper than summarize's recorded models
+// (acme/large-1, acme/max-1) and pricier than classify's (acme/lite-1,
+// acme/free-1), so one family is recommended and the other is report only. The pull request carries the
+// recommended family alone, and its approval is found again by --approved-run.
+describe("an approved swap set from a mixed run", () => {
+  it("opens the recommended family alone and finds its approval again with --approved-run", async () => {
+    const { root, repo } = await fixtureCopy("report-only-approved");
+    // summarize keeps its two call sites on acme/large-1 and acme/max-1. A
+    // second family, classify, gets two call sites on acme/lite-1 and
+    // acme/free-1 (a family needs two distinct steps), with the summarize
+    // traces copied onto those models.
+    const summarizeTraces = await narrowDemoFixtureForApply(root, repo);
+    const classifySource = (name: string, model: string) =>
+      [
+        'import { generateText } from "ai";',
+        "",
+        `export async function ${name}(message: string) {`,
+        "  return generateText({",
+        `    model: "${model}",`,
+        "    prompt: `Classify the message: ${message}`,",
+        "  });",
+        "}",
+        "",
+      ].join("\n");
+    await writeFile(
+      join(repo, "src", "classify.ts"),
+      classifySource("classify", "acme/lite-1"),
+    );
+    await writeFile(
+      join(repo, "src", "classify-free.ts"),
+      classifySource("classifyFree", "acme/free-1"),
+    );
+    await execFileAsync("git", ["-C", repo, "add", "--all"]);
+    await execFileAsync("git", [
+      "-C",
+      repo,
+      "commit",
+      "--message",
+      "Add the classify family",
+    ]);
+    const spans = JSON.parse(await readFile(summarizeTraces, "utf8")) as Array<{
+      traceId: string;
+      span_id: string;
+      attributes: Record<string, unknown>;
+    }>;
+    const classifyModel = {
+      "acme/large-1": "acme/lite-1",
+      "acme/max-1": "acme/free-1",
+    } as Record<string, string>;
+    const traces = join(root, "mixed-otel.json");
+    await writeFile(
+      traces,
+      JSON.stringify([
+        ...spans,
+        ...spans.map((span) => {
+          const model =
+            classifyModel[String(span.attributes["gen_ai.request.model"])]!;
+          return {
+            ...span,
+            traceId: `${span.traceId}-classify`,
+            span_id: `${span.span_id}-classify`,
+            attributes: {
+              ...span.attributes,
+              "rightmodeler.family": "classify",
+              "gen_ai.request.model": model,
+              "gen_ai.response.model": model,
+            },
+          };
+        }),
+      ]),
+    );
+    const head = (
+      await execFileAsync("git", ["-C", repo, "rev-parse", "HEAD"], {
+        encoding: "utf8",
+      })
+    ).stdout.trim();
+    const stub = await startStub({ includeFreeModel: true });
+    const github = await startGithubStub(githubToken);
+    const githubBaseUrl = `http://127.0.0.1:${github.port}`;
+    const control = (path: string, body: Record<string, unknown>) =>
+      fetch(`${githubBaseUrl}${path}`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${githubToken}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(body),
+      });
+    const githubArgs = [
+      "--owner",
+      "acme",
+      "--github-repo",
+      "demo-app",
+      "--github-base-url",
+      githubBaseUrl,
+      "--github-token-env",
+      tokenEnv,
+      "--output",
+      "json",
+      "--repo",
+      repo,
+    ];
+    try {
+      expect(
+        (
+          await control("/__test/seed", {
+            owner: "acme",
+            repo: "demo-app",
+            defaultBranch: "main",
+            sha: head,
+            tree: {
+              src: Object.fromEntries(
+                await Promise.all(
+                  [
+                    "classify-free.ts",
+                    "classify.ts",
+                    "extract.ts",
+                    "summarize.ts",
+                  ].map(async (name) => [
+                    name,
+                    await readFile(join(repo, "src", name), "utf8"),
+                  ]),
+                ),
+              ),
+            },
+          })
+        ).status,
+      ).toBe(201);
+
+      const initialized = await runCli(
+        initArgs(traces, repo, stub.port, ["--candidate", "acme/small-1"]),
+        env,
+      );
+      expect(initialized.code, initialized.stderr).toBe(1);
+      const output = JSON.parse(initialized.stdout) as InitOutput;
+      expect(output).toMatchObject({
+        recommendationExists: true,
+        reportOnlyExists: true,
+      });
+      expect(
+        output.familyOutcomes.map(({ familyId, decisionDisplay }) => ({
+          familyId,
+          decisionDisplay,
+        })),
+      ).toEqual([
+        { familyId: "classify", decisionDisplay: "recommend (report only)" },
+        { familyId: "summarize", decisionDisplay: "recommend" },
+      ]);
+
+      const applied = await runCli(["apply", ...githubArgs], env);
+      expect(applied.code, applied.stderr).toBe(0);
+      expect(JSON.parse(applied.stdout)).toMatchObject({
+        status: "applied",
+        prNumber: 1,
+        reportOnlyFamilies: ["classify"],
+      });
+      const pulls = github
+        .getHits()
+        .filter(
+          ({ method, path }) =>
+            method === "POST" && path === "/repos/acme/demo-app/pulls",
+        );
+      expect(pulls).toHaveLength(1);
+
+      expect(
+        (
+          await control("/__test/merge", {
+            owner: "acme",
+            repo: "demo-app",
+            pullNumber: 1,
+          })
+        ).status,
+      ).toBe(200);
+      const watched = await runCli(["watch", ...githubArgs, "--pr", "1"], env);
+      expect(watched.code, watched.stderr).toBe(1);
+      expect(JSON.parse(watched.stdout)).toMatchObject({
+        status: "actions_taken",
+        actions: expect.arrayContaining([
+          expect.objectContaining({ type: "pr_merged" }),
+        ]),
+      });
+      const [approved, ...others] = await listApprovedSwapSets({ repo });
+      expect(others).toEqual([]);
+      expect(approved).toMatchObject({
+        prNumber: 1,
+        familyIds: ["summarize"],
+      });
+      expect(approved!.swaps.length).toBeGreaterThan(0);
+      for (const swap of approved!.swaps) {
+        expect(swap).toMatchObject({
+          familyId: "summarize",
+          fromModel: expect.stringMatching(/^acme\/(?:large|max)-1$/u),
+          toModel: "acme/small-1",
+        });
+      }
+
+      // The approved swap is merged, so the repository now runs it.
+      for (const swap of approved!.swaps) {
+        const path = join(repo, swap.path);
+        await writeFile(
+          path,
+          (await readFile(path, "utf8")).replace(swap.fromModel, swap.toModel),
+        );
+      }
+      await execFileAsync("git", [
+        "-C",
+        repo,
+        "add",
+        "--",
+        ...new Set(approved!.swaps.map(({ path }) => path)),
+      ]);
+      await execFileAsync("git", [
+        "-C",
+        repo,
+        "commit",
+        "--message",
+        "Apply approved swaps",
+      ]);
+      const approvedOptions = [
+        "--traces",
+        traces,
+        "--base-url",
+        `http://127.0.0.1:${stub.port}/v1`,
+        "--api-key-env",
+        apiKeyEnv,
+        "--approved-run",
+        approved!.runSpecDigest,
+      ];
+      const estimated = await runCli(
+        ["--repo", repo, "--output", "json", "estimate", ...approvedOptions],
+        env,
+      );
+      expect(estimated.code, estimated.stderr).toBe(0);
+      const estimate = JSON.parse(estimated.stdout) as {
+        shortlist: Array<{ candidateIds: string[] }>;
+      };
+      // Only the approved family, on both of its call sites.
+      expect(estimate.shortlist).toHaveLength(2);
+      for (const step of estimate.shortlist) {
+        expect(step.candidateIds).toEqual(["acme/small-1"]);
+      }
+      const requestsBeforeReplay = stub.getRequests().length;
+      const replayed = await runCli(
+        ["--repo", repo, "--output", "json", "replay", ...approvedOptions],
+        env,
+      );
+      expect(replayed.code, replayed.stderr).toBe(0);
+      const replayModels = new Set(
+        stub
+          .getRequests()
+          .slice(requestsBeforeReplay)
+          .filter(({ messages }) => {
+            const [first] = messages as Array<{
+              role: string;
+              content: string;
+            }>;
+            return !(
+              first?.role === "system" &&
+              first.content.startsWith("You are a strict evaluation judge")
+            );
+          })
+          .map(({ model }) => model),
+      );
+      expect([...replayModels]).toEqual(["acme/small-1"]);
+    } finally {
+      await Promise.all([stub.close(), github.close()]);
+    }
+  });
 });
