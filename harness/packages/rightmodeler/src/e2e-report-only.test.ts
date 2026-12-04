@@ -1,4 +1,8 @@
+import "./test-utils/hermetic-home.js";
+
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { FsStore, readLedger, reportKey } from "@rightmodeler/core";
 import { afterAll, describe, expect, it } from "vitest";
@@ -6,8 +10,10 @@ import { afterAll, describe, expect, it } from "vitest";
 import {
   divergentAnswers,
   divergentCounts,
+  execFileAsync,
   fixtureCopy,
   lastStderrEvent,
+  lookupTableFixtureCopy,
   markDivergentAnswers,
   narrowDemoFixtureForApply,
   removeTemporaryDirectories,
@@ -372,4 +378,173 @@ describe("report-only candidates end to end", () => {
       await stub.close();
     }
   });
+});
+
+// Where report only meets main's lookup-table binding: every scanned model
+// is null and filled from the reference cases by functionId, so apply cannot
+// edit the call. The price check runs first, so a candidate that costs more
+// is refused as report only, and a cheaper one reaches the edit and is
+// refused because its model is set outside the call.
+describe("report only on a lookup-table app", () => {
+  const lookupCases = fileURLToPath(
+    new URL(
+      "../../../fixtures/reference-cases/lookup-table-app.jsonl",
+      import.meta.url,
+    ),
+  );
+  const textFamilies = ["enrich-keywords", "enrich-summary", "router"];
+
+  async function applyLookupTable(repo: string) {
+    const github = await startGithubStub(githubToken);
+    const githubBaseUrl = `http://127.0.0.1:${github.port}`;
+    try {
+      const head = (
+        await execFileAsync("git", ["-C", repo, "rev-parse", "HEAD"], {
+          encoding: "utf8",
+        })
+      ).stdout.trim();
+      const lib = join(repo, "src", "lib");
+      const seeded = await fetch(`${githubBaseUrl}/__test/seed`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${githubToken}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          owner: "acme",
+          repo: "lookup-table-app",
+          defaultBranch: "main",
+          sha: head,
+          tree: {
+            src: {
+              lib: {
+                "enrich.ts": await readFile(join(lib, "enrich.ts"), "utf8"),
+                "models.ts": await readFile(join(lib, "models.ts"), "utf8"),
+                "router.ts": await readFile(join(lib, "router.ts"), "utf8"),
+              },
+            },
+          },
+        }),
+      });
+      expect(seeded.status).toBe(201);
+      const applied = await runCli(
+        [
+          "apply",
+          "--dry-run",
+          "--owner",
+          "acme",
+          "--github-repo",
+          "lookup-table-app",
+          "--github-base-url",
+          githubBaseUrl,
+          "--github-token-env",
+          tokenEnv,
+          "--output",
+          "json",
+          "--repo",
+          repo,
+        ],
+        env,
+      );
+      expect(
+        github
+          .getHits()
+          .filter(
+            ({ method, path }) =>
+              !path.startsWith("/__test/") &&
+              ["POST", "PUT", "PATCH", "DELETE"].includes(method),
+          ),
+      ).toEqual([]);
+      return applied;
+    } finally {
+      await github.close();
+    }
+  }
+
+  for (const { candidate, label } of [
+    { candidate: "acme/max-1", label: "costs more" },
+    { candidate: "acme/small-1", label: "is cheaper" },
+  ]) {
+    it(`refuses a named candidate that ${label} with the matching reason`, async () => {
+      const { repo } = await lookupTableFixtureCopy(
+        `report-only-lookup-${candidate.slice("acme/".length)}`,
+      );
+      const stub = await startStub();
+      let result;
+      try {
+        result = await runCli(
+          initArgs(lookupCases, repo, stub.port, ["--candidate", candidate]),
+          env,
+        );
+      } finally {
+        await stub.close();
+      }
+      const pricier = candidate === "acme/max-1";
+      expect(result.code, result.stderr).toBe(pricier ? 0 : 1);
+      const output = JSON.parse(result.stdout) as InitOutput;
+      expect(output).toMatchObject({
+        recommendationExists: !pricier,
+        reportOnlyExists: pricier,
+      });
+      const outcomes = output.familyOutcomes.filter(({ familyId }) =>
+        textFamilies.includes(familyId),
+      );
+      expect(outcomes.map(({ familyId }) => familyId).sort()).toEqual(
+        textFamilies,
+      );
+      for (const outcome of outcomes) {
+        expect(outcome).toMatchObject(
+          pricier
+            ? {
+                decisionDisplay: "recommend (report only)",
+                effectiveRecommendation: false,
+                reportOnly: {
+                  reason: "candidate_costs_more",
+                  candidateId: candidate,
+                  candidateUsdPerMillion: 3,
+                  recordedUsdPerMillion: 1.5,
+                },
+              }
+            : { decisionDisplay: "recommend", effectiveRecommendation: true },
+        );
+      }
+
+      const applied = await applyLookupTable(repo);
+      expect(applied.code, applied.stderr).toBe(1);
+      const refused = JSON.parse(applied.stdout) as {
+        status: string;
+        reasons: Array<{
+          code: string;
+          detail: {
+            path?: string;
+            families?: Array<{ familyId: string; candidateId: string }>;
+          };
+        }>;
+      };
+      expect(refused.status).toBe("refused");
+      if (pricier) {
+        expect(refused.reasons).toEqual([
+          expect.objectContaining({
+            code: "candidate_costs_more",
+            detail: {
+              families: textFamilies.map((familyId) => ({
+                familyId,
+                candidateId: candidate,
+                candidateUsdPerMillion: 3,
+                recordedUsdPerMillion: 1.5,
+              })),
+            },
+          }),
+        ]);
+      } else {
+        expect(refused.reasons.length).toBeGreaterThan(0);
+        expect(refused.reasons.map(({ code }) => code)).toEqual(
+          refused.reasons.map(() => "model_outside_call"),
+        );
+        expect(
+          [...new Set(refused.reasons.map(({ detail }) => detail.path))].sort(),
+        ).toEqual(["src/lib/enrich.ts", "src/lib/router.ts"]);
+      }
+    });
+  }
 });
