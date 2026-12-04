@@ -100,7 +100,8 @@ import {
   IGNORED_DIRECTORIES,
   loadDeclarativeMatchers,
   reconcile,
-  scan,
+  scanRepository,
+  traceKeyJoin,
   type DeclarativeMatcher,
 } from "@rightmodeler/scanner";
 import { z } from "zod";
@@ -254,10 +255,12 @@ const DEFAULT_QUALITY_FLOOR = 0.85;
 const AVAILABILITY_FLOOR = 0.7;
 const GATE_POLICY_BASE_VERSION = "phase-a-v3";
 const REPLAY_PROMPT_REVISION = "replay-prompt-v1";
-const SCAN_REVISION = "scan-trace-key-v1";
-const TRACE_BINDING_REVISION = "sendable-cases-v1";
+const SCAN_REVISION = "scan-call-sites-v2";
+const TRACE_BINDING_REVISION = "trace-key-first-v1";
 const TRACE_READER_REVISION = "gateway-exclusions-v1";
 const API_KEY_ENV_DEFAULT = "RIGHTMODELER_API_KEY";
+const USAGE_UNAVAILABLE_REMEDY =
+  "Publish a corpus version built from traces that include token usage. In reference cases, set usage.prompt_tokens and usage.completion_tokens on every line.";
 
 function auditResultKey(projectId: string): string {
   return `${setupPrefix(projectId)}audit-result.json`;
@@ -2548,7 +2551,7 @@ function missingTracesPath(): ProtocolError {
     exitCode: 2,
     code: "missing_traces_path",
     message: "A trace input path is required when ingest is reached.",
-    remedy: `Pass --traces <path> with a trace file in one of the supported formats: ${traceAdapters.map(({ name }) => name).join(", ")}.`,
+    remedy: `Pass --traces <path> with a trace file in one of the supported formats: ${traceAdapters.map(({ name }) => name).join(", ")}. If your app does not record prompts and outputs, write reference cases instead: run rightmodeler docs reference-cases.`,
   });
 }
 
@@ -2822,11 +2825,21 @@ async function executeScan(
   inputDigestValue: string,
 ): Promise<string> {
   const revision = await repositoryRevision(context.repo);
-  const records = scan(
+  const { records, collapsed } = scanRepository(
     context.repo,
     createMatcherRegistry(context.matchers ?? []),
     context.projectId,
   );
+  for (const { path, kept, dropped } of collapsed) {
+    const lines = [kept, ...dropped]
+      .map(({ line }) => line)
+      .sort((left, right) => left - right);
+    const listed = `${lines.slice(0, -1).join(", ")} and ${lines.at(-1)}`;
+    context.reporter.warning(
+      "call_sites_collapsed",
+      `${path} lines ${listed}: ${lines.length} ${kept.label} calls have the same shape and no distinct literal telemetry functionId, so they are scanned as one call site. Give each call its own literal telemetry functionId.`,
+    );
+  }
   const coverage = evaluateCoverage({
     stepRecords: records,
     fileUniverse: (await contextRepositoryFiles(context)).map(
@@ -2910,6 +2923,11 @@ async function executeReconcile(
   const maxTrajectoryLength = Math.max(
     ...ingestOutput.runs.map(({ steps }) => steps.length),
   );
+  // With a functionId join, the position-only trimming below would drop named call sites.
+  const keyed = traceKeyJoin(
+    ingestOutput.runs.flatMap(({ steps }) => steps),
+    scanOutput.records,
+  );
   const records = (() => {
     if (context.modeBConfig !== undefined) {
       const byId = new Map(
@@ -2926,6 +2944,7 @@ async function executeReconcile(
       });
     }
     if (
+      !keyed &&
       scanOutput.records.length > maxTrajectoryLength &&
       scanOutput.records.every(({ currentModel }) => currentModel === null)
     ) {
@@ -2933,17 +2952,16 @@ async function executeReconcile(
     }
     return scanOutput.records;
   })();
-  const normalizedSteps = records.every(
-    ({ currentModel }) => currentModel === null,
-  )
-    ? ingestOutput.runs
-        .filter(({ steps }) => steps.length === records.length)
-        .flatMap(({ traceId, steps }) =>
+  const normalizedSteps =
+    !keyed && records.every(({ currentModel }) => currentModel === null)
+      ? ingestOutput.runs
+          .filter(({ steps }) => steps.length === records.length)
+          .flatMap(({ traceId, steps }) =>
+            steps.map((step) => ({ ...step, traceId })),
+          )
+      : ingestOutput.runs.flatMap(({ traceId, steps }) =>
           steps.map((step) => ({ ...step, traceId })),
-        )
-    : ingestOutput.runs.flatMap(({ traceId, steps }) =>
-        steps.map((step) => ({ ...step, traceId })),
-      );
+        );
   const result = reconcile(normalizedSteps, records);
   const reconciledRecords = result.callSites.map(
     ({ stepRecord }) => stepRecord,
@@ -3493,8 +3511,7 @@ function requireReplayUsage(
       exitCode: 2,
       code: "active_corpus_usage_unavailable",
       message: `Active corpus case has no recorded token usage: ${corpusCase.caseId}`,
-      remedy:
-        "Publish a corpus version built from traces that include token usage.",
+      remedy: USAGE_UNAVAILABLE_REMEDY,
     });
   }
   return value;
@@ -5113,8 +5130,7 @@ function confirmationCases(
         exitCode: 2,
         code: "active_corpus_usage_unavailable",
         message: `Trajectory ${run.traceId} has no recorded token usage`,
-        remedy:
-          "Publish a corpus version built from traces that include token usage.",
+        remedy: USAGE_UNAVAILABLE_REMEDY,
       });
     }
     cases.push({

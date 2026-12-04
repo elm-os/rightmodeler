@@ -8,6 +8,7 @@ import {
   AMBIGUOUS_MODEL_ID_REASON,
   AMBIGUOUS_TRACE_KEY_REASON,
   reconcile,
+  traceKeyJoin,
 } from "./index.js";
 
 const fixtureSpanSchema = z.object({
@@ -278,5 +279,92 @@ describe("trace-to-call-site reconciliation", () => {
       downstreamStepIds: ["triage"],
       prefixProvenance: "external",
     });
+  });
+
+  it("joins by trace key before position when every model is unknown", () => {
+    const steps = [
+      { model: "acme/a", family: "triage", trajectoryId: "t1", stepIndex: 0 },
+      {
+        model: "acme/b",
+        family: "summarize",
+        trajectoryId: "t1",
+        stepIndex: 1,
+      },
+    ];
+    const records = [
+      step("summarize", null, "summarize"),
+      step("triage", null, "triage"),
+    ];
+
+    expect(traceKeyJoin(steps, records)).toBe(true);
+    const result = reconcile(steps, records);
+
+    expect(
+      result.traceSteps.map(({ status, stepId, via }) => ({
+        status,
+        stepId,
+        via,
+      })),
+    ).toEqual([
+      { status: "matched", stepId: "triage", via: "trace_key" },
+      { status: "matched", stepId: "summarize", via: "trace_key" },
+    ]);
+    expect(
+      result.callSites.map(({ stepRecord }) => stepRecord.currentModel),
+    ).toEqual(["acme/b", "acme/a"]);
+  });
+
+  it("still joins by position when every model is unknown and no trace key matches", () => {
+    const steps = [
+      { model: "acme/a", family: "other", trajectoryId: "t1", stepIndex: 0 },
+      { model: "acme/b", trajectoryId: "t1", stepIndex: 1 },
+    ];
+    const records = [step("first", null, "summarize"), step("second", null)];
+
+    expect(traceKeyJoin(steps, records)).toBe(false);
+    expect(
+      reconcile(steps, records).traceSteps.map(({ stepId, via }) => ({
+        stepId,
+        via,
+      })),
+    ).toEqual([
+      { stepId: "first", via: "trajectory_position" },
+      { stepId: "second", via: "trajectory_position" },
+    ]);
+  });
+
+  it("fills the model of every unknown-model call site that shares a trace key", () => {
+    const result = reconcile(
+      [
+        { model: "acme/a", family: "enrich" },
+        { model: "acme/a", family: "enrich" },
+      ],
+      [step("first", null, "enrich"), step("second", null, "enrich")],
+    );
+
+    expect(result.ambiguousTraceSteps).toHaveLength(2);
+    expect(
+      result.callSites.map(({ stepRecord, status }) => ({
+        currentModel: stepRecord.currentModel,
+        status,
+      })),
+    ).toEqual([
+      { currentModel: "acme/a", status: "ambiguous" },
+      { currentModel: "acme/a", status: "ambiguous" },
+    ]);
+  });
+
+  it("leaves shared-key call sites unknown when their traces carry two models", () => {
+    const result = reconcile(
+      [
+        { model: "acme/a", family: "enrich" },
+        { model: "acme/b", family: "enrich" },
+      ],
+      [step("first", null, "enrich"), step("second", null, "enrich")],
+    );
+
+    expect(
+      result.callSites.map(({ stepRecord }) => stepRecord.currentModel),
+    ).toEqual([null, null]);
   });
 });

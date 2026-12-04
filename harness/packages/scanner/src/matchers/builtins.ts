@@ -43,20 +43,24 @@ function aiSdkCallMatcher(options: {
   label: string;
   needsStructuredOutput?: boolean;
 }): Matcher {
-  return createCallMatcher({
-    slug: options.slug,
-    description: options.description,
-    noiseTier: "precise",
-    filePatterns: javascriptFiles,
-    examples: [options.example],
-    pattern: new RegExp(
-      `(?<!\\bfunction\\s{1,20})\\b(?<callee>${options.callee})\\s*\\(`,
-    ),
-    fileAnchor: aiSdkFileAnchor(options.callee),
-    refine: aiSdkCallDetails,
-    label: options.label,
-    needsStructuredOutput: options.needsStructuredOutput,
-  });
+  return {
+    ...createCallMatcher({
+      slug: options.slug,
+      description: options.description,
+      noiseTier: "precise",
+      filePatterns: javascriptFiles,
+      examples: [options.example],
+      pattern: new RegExp(
+        `(?<!\\bfunction\\s{1,20})\\b(?<callee>${options.callee})\\s*(?=[(<])`,
+      ),
+      typeArguments: true,
+      fileAnchor: aiSdkFileAnchor(options.callee),
+      refine: aiSdkCallDetails,
+      label: options.label,
+      needsStructuredOutput: options.needsStructuredOutput,
+    }),
+    readsTraceKey: true,
+  };
 }
 
 const callMatchers: Matcher[] = [

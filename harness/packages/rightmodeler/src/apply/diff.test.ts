@@ -266,6 +266,263 @@ describe("buildSwapDiff", () => {
     ).toEqual([{ path: "src/same-line.ts", reason: "stale_location" }]);
   });
 
+  it("edits the second of two same-shape calls that distinct functionIds tell apart", async () => {
+    const root = await copyFixture();
+    await writeFile(
+      join(root, "src/keyed.ts"),
+      [
+        'import { generateText } from "ai";',
+        "export async function enrich(prompt: string) {",
+        "  return Promise.all([",
+        '    generateText({ model: "acme/large-1", prompt, telemetry: { functionId: "summary" } }),',
+        '    generateText({ model: "acme/large-1", prompt, telemetry: { functionId: "keywords" } }),',
+        "  ]);",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const stepRecord = scan(root, createMatcherRegistry(), "project").find(
+      ({ callSite, traceKey }) =>
+        callSite.path === "src/keyed.ts" && traceKey === "keywords",
+    )!;
+
+    const file = successful(
+      buildSwapDiff({
+        repoDir: root,
+        projectId: "project",
+        swaps: [
+          { stepRecord, fromModel: "acme/large-1", toModel: "acme/small-1" },
+        ],
+      })[0],
+    );
+    expect(file.after).toContain(
+      '    generateText({ model: "acme/large-1", prompt, telemetry: { functionId: "summary" } }),\n    generateText({ model: "acme/small-1", prompt, telemetry: { functionId: "keywords" } }),',
+    );
+  });
+
+  for (const [label, path, lines] of [
+    [
+      "AI SDK calls with no functionId",
+      "src/twins.ts",
+      [
+        'import { generateText } from "ai";',
+        "export async function retry(prompt: string) {",
+        "  try {",
+        '    return await generateText({ model: "acme/large-1", prompt });',
+        "  } catch {",
+        '    return generateText({ model: "acme/large-1", prompt });',
+        "  }",
+        "}",
+        "",
+      ],
+    ],
+    [
+      "calls whose matcher reads no functionId",
+      "src/chat-twins.ts",
+      [
+        "export async function ask(client: any, messages: any[]) {",
+        '  await client.chat.completions.create({ model: "acme/large-1", messages });',
+        '  return client.chat.completions.create({ model: "acme/large-1", messages });',
+        "}",
+        "",
+      ],
+    ],
+  ] as const) {
+    it(`refuses one of two identical same-shape ${label} and edits neither`, async () => {
+      const root = await copyFixture();
+      const source = lines.join("\n");
+      await writeFile(join(root, path), source);
+      const stepRecords = scan(root, createMatcherRegistry(), "project").filter(
+        ({ callSite }) => callSite.path === path,
+      );
+      expect(stepRecords).toHaveLength(1);
+
+      expect(
+        buildSwapDiff({
+          repoDir: root,
+          projectId: "project",
+          swaps: [
+            {
+              stepRecord: stepRecords[0]!,
+              fromModel: "acme/large-1",
+              toModel: "acme/small-1",
+            },
+          ],
+        }),
+      ).toEqual([
+        {
+          path,
+          reason: "ambiguous_call_site",
+          line: stepRecords[0]!.callSite.line,
+          calls: 2,
+        },
+      ]);
+      expect(await readFile(join(root, path), "utf8")).toBe(source);
+    });
+  }
+
+  for (const [label, header, model] of [
+    ["a lookup table behind a helper", "", "modelFor(LAYER.router)"],
+    ["a lookup table indexed by a key", "", "MODELS[layer]"],
+    ["a parameter", "", "chosenModel"],
+    [
+      "an imported constant",
+      'import { ROUTER_MODEL } from "./models";',
+      "ROUTER_MODEL",
+    ],
+  ] as const) {
+    it(`refuses a call whose model comes from ${label}`, async () => {
+      const root = await copyFixture();
+      const path = "src/lookup.ts";
+      const source = [
+        'import { generateText } from "ai";',
+        header,
+        "export async function route(prompt: string, layer: string, chosenModel: string) {",
+        `  return generateText({ model: ${model}, prompt, telemetry: { functionId: "router" } });`,
+        "}",
+        "",
+      ].join("\n");
+      await writeFile(join(root, path), source);
+      const scanned = scan(root, createMatcherRegistry(), "project").filter(
+        ({ callSite }) => callSite.path === path,
+      );
+      expect(scanned).toHaveLength(1);
+      // Reconcile fills the model from the traces when the call does not name it.
+      const stepRecord = {
+        ...scanned[0]!,
+        currentModel: scanned[0]!.currentModel ?? "acme/large-1",
+      };
+
+      expect(
+        buildSwapDiff({
+          repoDir: root,
+          projectId: "project",
+          swaps: [
+            {
+              stepRecord,
+              fromModel: "acme/large-1",
+              toModel: "acme/small-1",
+            },
+          ],
+        }),
+      ).toEqual([{ path, reason: "model_outside_call", line: 4 }]);
+      expect(await readFile(join(root, path), "utf8")).toBe(source);
+    });
+  }
+
+  for (const [label, call] of [
+    ["simple type arguments", 'streamText<T>({ model: "acme/x" })'],
+    [
+      "type arguments with parentheses and arrows",
+      'streamText<(input: string) => Promise<T>, Array<"a" | "b">>({ model: "acme/x" })',
+    ],
+  ] as const) {
+    it(`edits a generic call with ${label}`, async () => {
+      const root = await copyFixture();
+      const path = "src/generic.ts";
+      await writeFile(
+        join(root, path),
+        [
+          'import { streamText } from "ai";',
+          "export function chat<T>() {",
+          `  return ${call};`,
+          "}",
+          "",
+        ].join("\n"),
+      );
+      const stepRecords = scan(root, createMatcherRegistry(), "project").filter(
+        ({ callSite }) => callSite.path === path,
+      );
+      expect(stepRecords).toHaveLength(1);
+
+      const file = successful(
+        buildSwapDiff({
+          repoDir: root,
+          projectId: "project",
+          swaps: [
+            {
+              stepRecord: stepRecords[0]!,
+              fromModel: "acme/x",
+              toModel: "acme/y",
+            },
+          ],
+        })[0],
+      );
+      expect(file.after).toBe(file.before.replace('"acme/x"', '"acme/y"'));
+    });
+  }
+
+  it("refuses a generic call and its plain twin with no functionId and edits neither", async () => {
+    const root = await copyFixture();
+    const path = "src/generic-twins.ts";
+    const source = [
+      'import { generateText } from "ai";',
+      "export async function retry<T>(prompt: string) {",
+      "  try {",
+      '    return await generateText({ model: "acme/large-1", prompt });',
+      "  } catch {",
+      '    return generateText<T>({ model: "acme/large-1", prompt });',
+      "  }",
+      "}",
+      "",
+    ].join("\n");
+    await writeFile(join(root, path), source);
+    const stepRecords = scan(root, createMatcherRegistry(), "project").filter(
+      ({ callSite }) => callSite.path === path,
+    );
+    expect(stepRecords.map(({ callSite }) => callSite.line)).toEqual([4]);
+
+    expect(
+      buildSwapDiff({
+        repoDir: root,
+        projectId: "project",
+        swaps: [
+          {
+            stepRecord: stepRecords[0]!,
+            fromModel: "acme/large-1",
+            toModel: "acme/small-1",
+          },
+        ],
+      }),
+    ).toEqual([{ path, reason: "ambiguous_call_site", line: 4, calls: 2 }]);
+    expect(await readFile(join(root, path), "utf8")).toBe(source);
+  });
+
+  it("edits a call whose callee name also appears as a generic type on the line", async () => {
+    const root = await copyFixture();
+    const path = "src/typed-model.ts";
+    await writeFile(
+      join(root, path),
+      [
+        'import { ChatOpenAI } from "@langchain/openai";',
+        "export function build() {",
+        '  const llm: ChatOpenAI<Opts> = new ChatOpenAI({ model: "acme/x" });',
+        "  return llm;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const stepRecords = scan(root, createMatcherRegistry(), "project").filter(
+      ({ callSite }) => callSite.path === path,
+    );
+    expect(stepRecords).toHaveLength(1);
+
+    const file = successful(
+      buildSwapDiff({
+        repoDir: root,
+        projectId: "project",
+        swaps: [
+          {
+            stepRecord: stepRecords[0]!,
+            fromModel: "acme/x",
+            toModel: "acme/y",
+          },
+        ],
+      })[0],
+    );
+    expect(file.after).toBe(file.before.replace('"acme/x"', '"acme/y"'));
+  });
+
   it("supports a quoted model key", async () => {
     const root = await copyFixture();
     const path = join(root, "src/quoted-key.ts");
@@ -451,11 +708,15 @@ describe("buildSwapDiff", () => {
   });
 
   it.each([
-    ['let activeModel = "acme/large-1";'],
-    ['/* const activeModel = "acme/large-1"; */'],
+    ['let activeModel = "acme/large-1";', { reason: "stale_location" }],
+    // With the constant only in a comment, nothing in the file binds the model.
+    [
+      '/* const activeModel = "acme/large-1"; */',
+      { reason: "model_outside_call", line: 3 },
+    ],
   ])(
     "does not rewrite a mutable or commented assignment",
-    async (assignment) => {
+    async (assignment, failure) => {
       const root = await copyFixture();
       const path = join(root, "src/not-constant.ts");
       await writeFile(
@@ -474,7 +735,7 @@ describe("buildSwapDiff", () => {
             { stepRecord, fromModel: "acme/large-1", toModel: "acme/small-1" },
           ],
         }),
-      ).toEqual([{ path: "src/not-constant.ts", reason: "stale_location" }]);
+      ).toEqual([{ path: "src/not-constant.ts", ...failure }]);
     },
   );
 });

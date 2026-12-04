@@ -13,6 +13,8 @@ export interface StepIdentityInput {
     argumentKeys: string[];
     enclosing: string;
   };
+  // Set only for a later same-shape call that a distinct literal functionId tells apart.
+  traceKey?: string;
 }
 
 export interface EvidenceQuestionIdentityInput {
@@ -42,6 +44,8 @@ export function computeStepId(input: StepIdentityInput): string {
     normalizedPath: input.normalizedPath,
     enclosingSymbolPath: input.enclosingSymbolPath,
     normalizedCallShape: input.normalizedCallShape,
+    // Omitted when undefined so that every existing stepId keeps its hash.
+    ...(input.traceKey === undefined ? {} : { traceKey: input.traceKey }),
   });
 }
 

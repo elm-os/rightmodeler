@@ -1,3 +1,5 @@
+import "./test-utils/hermetic-home.js";
+
 import {
   copyFile,
   mkdir,

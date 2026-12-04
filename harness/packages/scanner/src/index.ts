@@ -13,12 +13,14 @@ export type { DetectedTech } from "./detect-tech.js";
 export { IGNORED_DIRECTORIES } from "./ignored-directories.js";
 export { MatcherRegistry } from "./matcher-registry.js";
 export { builtinMatchers } from "./matchers/builtins.js";
+export { callOpenParen } from "./matchers/utils.js";
 export {
   AMBIGUOUS_MODEL_ID_REASON,
   AMBIGUOUS_TRACE_KEY_REASON,
   reconcile,
+  traceKeyJoin,
 } from "./reconcile.js";
-export { scan, scanRepository } from "./scan.js";
+export { identifyCandidates, scan, scanRepository } from "./scan.js";
 export type { CandidateMatch, Matcher } from "./types.js";
 
 import { MatcherRegistry } from "./matcher-registry.js";

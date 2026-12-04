@@ -42,7 +42,7 @@ Use `--output json` for one result object or `--output jsonl` for stage events f
 
 ## Error codes
 
-- `active_corpus_usage_unavailable` (exit `2`): publish a corpus version built from traces that include token usage, then rerun.
+- `active_corpus_usage_unavailable` (exit `2`): publish a corpus version built from traces that include token usage, then rerun. In reference cases, set `usage.prompt_tokens` and `usage.completion_tokens` on every line.
 - `ambiguous_trace_format` (exit `2`): pass a trace file that unambiguously matches one supported format.
 - `budget_cap_refusal` (exit `3`): the run reached the cost boundary; raise `--max-cost-usd` to the cap named in the remedy and rerun.
 - `coverage_gate_failed` (exit `2`): add matcher coverage for the listed AI dependency surfaces, or pass `--matchers <file>` with declarative matchers that close them.
@@ -56,7 +56,7 @@ Use `--output json` for one result object or `--output jsonl` for stage events f
 - `invalid_pricing_file` (exit `2`): fix `--pricing-file` to map each model id to non-negative `input` and `output` USD per token and, optionally, a positive integer `maxOutputTokens`, then rerun.
 - `judge_family_unknown` (exit `2`): the catalog's model ids name no vendor, so the built-in judge could share a vendor with the candidate or the recorded model; use a gateway whose ids carry their vendor (`vendor/model`), or grade with `--evaluator`.
 - `missing_provider_configuration` (exit `2`): pass `--base-url <url>` and, if needed, `--api-key-env <environment-variable-name>` naming a populated variable.
-- `missing_traces_path` (exit `2`): pass `--traces <path>` pointing to an existing trace file or directory.
+- `missing_traces_path` (exit `2`): pass `--traces <path>` pointing to an existing trace file or directory. If your app does not record prompts and outputs, write reference cases instead (`rightmodeler docs reference-cases`).
 - `mixed_trace_formats` (exit `2`): split the directory so every file uses the same trace format, or pass one file with `--traces`.
 - `modeb_cloud_unavailable` (exit `2`): install the optional sandbox SDK and set its credentials, or set `"backend": "docker"` in the `--modeb-config` file, then rerun.
 - `named_candidates_ineligible` (exit `2`): none of the models named with `--candidate` can be tried at any call site, and the message gives each one's reason; name models that cost less than the recorded models and support what each call site needs, or remove `--candidate` to use the automatic shortlist.

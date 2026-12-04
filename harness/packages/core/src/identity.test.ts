@@ -44,6 +44,28 @@ describe("canonical identity", () => {
     ).toBe(computeStepId(input));
   });
 
+  it("hashes a trace key only when one is given", () => {
+    const input = {
+      projectId: "project-1",
+      normalizedPath: "src/agent.ts",
+      enclosingSymbolPath: ["Agent", "run"],
+      normalizedCallShape: {
+        callee: "client.chat",
+        argumentKeys: ["model", "messages"],
+        enclosing: "Agent.run",
+      },
+    };
+    const legacy =
+      "15c9f9a3e68916635617bf5f96690359011439615f85be0c7994706d9ab33140";
+
+    expect(computeStepId({ ...input, traceKey: undefined })).toBe(legacy);
+    const qualified = computeStepId({ ...input, traceKey: "summarize" });
+    expect(qualified).not.toBe(legacy);
+    expect(computeStepId({ ...input, traceKey: "keywords" })).not.toBe(
+      qualified,
+    );
+  });
+
   it("computes a stable evidence-question identity", () => {
     const input = {
       corpusVersionId: "corpus-3",

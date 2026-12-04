@@ -1,3 +1,5 @@
+import "./test-utils/hermetic-home.js";
+
 import {
   copyFile,
   mkdir,
@@ -9,7 +11,7 @@ import {
   utimes,
   writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -556,6 +558,86 @@ describe("CLI trace guidance wiring", () => {
       ),
     ).toBe(0);
     expect(captured.stdout()).toContain(`Using trace file: ${rollout}`);
+  });
+});
+
+describe("CLI stale skill check", () => {
+  async function staleSkillRepo(): Promise<string> {
+    const root = await mkdtemp(join(tmpdir(), "rightmodeler-stale-skill-"));
+    temporaryDirectories.push(root);
+    const repo = await makeGitFixture(root);
+    const skill = join(repo, ".agents", "skills", "rightmodeler");
+    await mkdir(skill, { recursive: true });
+    await writeFile(
+      join(skill, "SKILL.md"),
+      "---\nname: rightmodeler\nlicense: MIT\n---\n\n# Runbook\n",
+    );
+    return repo;
+  }
+
+  it("reads the temporary home the tests point it at, not the developer's", async () => {
+    const root = await mkdtemp(join(tmpdir(), "rightmodeler-test-home-"));
+    temporaryDirectories.push(root);
+    const repo = await makeGitFixture(root);
+    expect(homedir().startsWith(join(tmpdir(), "rightmodeler-home-"))).toBe(
+      true,
+    );
+    const skill = join(homedir(), ".agents", "skills", "rightmodeler");
+    await mkdir(skill, { recursive: true });
+    await writeFile(join(skill, "SKILL.md"), "---\nname: rightmodeler\n---\n");
+    const output = captureIo();
+    try {
+      expect(
+        await executeCli(
+          ["init", "--plan", "--output", "json", "--repo", repo],
+          output.io,
+        ),
+      ).toBe(0);
+    } finally {
+      await rm(join(homedir(), ".agents"), { recursive: true, force: true });
+    }
+    expect(JSON.parse(output.stderr())).toMatchObject({
+      code: "skill_outdated",
+      message: expect.stringMatching(/ --global$/u),
+    });
+  });
+
+  it("reports a stale project copy once, before any stage event, without changing the exit code", async () => {
+    const repo = await staleSkillRepo();
+    const jsonl = captureIo();
+
+    expect(
+      await executeCli(
+        ["init", "--plan", "--output", "jsonl", "--repo", repo],
+        jsonl.io,
+      ),
+    ).toBe(0);
+    const events = jsonl
+      .stdout()
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { event: string; code?: string });
+    expect(events[0]).toMatchObject({
+      event: "warning",
+      code: "skill_outdated",
+      message: expect.stringContaining(
+        join(repo, ".agents", "skills", "rightmodeler"),
+      ),
+    });
+    expect(events.filter(({ code }) => code === "skill_outdated")).toHaveLength(
+      1,
+    );
+    expect(events.at(-1)).toMatchObject({ event: "result" });
+    expect(jsonl.stderr()).toBe("");
+
+    const human = captureIo();
+    expect(await executeCli(["init", "--plan", "--repo", repo], human.io)).toBe(
+      0,
+    );
+    expect(human.stderr()).toMatch(
+      /^WARNING: The rightmodeler skill at .+ has no version marker/u,
+    );
+    expect(human.stderr().split("WARNING:")).toHaveLength(2);
   });
 });
 

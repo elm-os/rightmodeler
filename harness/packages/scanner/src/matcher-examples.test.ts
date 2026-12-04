@@ -5,7 +5,7 @@ import { samplePath } from "./path-pattern.js";
 
 describe("builtin matcher examples", () => {
   it("discovers every named builtin matcher", () => {
-    expect(builtinMatchers).toHaveLength(31);
+    expect(builtinMatchers).toHaveLength(30);
   });
 
   for (const matcher of builtinMatchers) {

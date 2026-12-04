@@ -44,12 +44,26 @@ export interface ReconciliationResult<T extends NormalizedStepInput> {
   readonly ambiguousCallSites: readonly ReconciledCallSite[];
 }
 
+/** True when some trace step names a call site by its literal telemetry functionId. */
+export function traceKeyJoin(
+  normalizedSteps: readonly NormalizedStepInput[],
+  stepRecords: readonly StepRecord[],
+): boolean {
+  return stepRecords.some(
+    (record) =>
+      record.traceKey !== undefined &&
+      normalizedSteps.some((step) => step.family === record.traceKey),
+  );
+}
+
 function canJoinByTrajectoryPosition<T extends NormalizedStepInput>(
   normalizedSteps: readonly T[],
   stepRecords: readonly StepRecord[],
 ): boolean {
+  // A functionId names the call site; position is only a guess when nothing names it.
   if (
     stepRecords.length === 0 ||
+    traceKeyJoin(normalizedSteps, stepRecords) ||
     !stepRecords.every(({ currentModel }) => currentModel === null)
   ) {
     return false;
@@ -92,6 +106,17 @@ function enrichCallSites<T extends NormalizedStepInput>(
   const stepsByTrajectory = new Map<string, ReconciledTraceStep<T>[]>();
 
   for (const traceStep of traceSteps) {
+    // Sites that share a functionId run the same model as far as the traces can tell.
+    if (
+      traceStep.status === "ambiguous" &&
+      traceStep.reason === AMBIGUOUS_TRACE_KEY_REASON
+    ) {
+      for (const stepId of traceStep.candidateStepIds!) {
+        const models = modelsByStep.get(stepId) ?? new Set<string>();
+        models.add(traceStep.normalizedStep.model);
+        modelsByStep.set(stepId, models);
+      }
+    }
     if (traceStep.status !== "matched" || traceStep.stepId === undefined) {
       continue;
     }
