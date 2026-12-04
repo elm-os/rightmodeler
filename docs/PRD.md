@@ -140,7 +140,7 @@ Input quality varies by customer, so the framework must make best use of availab
 2. Normalize prompts, outputs, tool calls, model metadata, costs, and success signals.
 3. Group call sites into families from the scanner's call-site identity.
 4. Select the strongest available evaluation method for each task family.
-5. Replay or re-run representative tasks across candidate cheaper models.
+5. Replay or re-run representative tasks across cheaper or newer candidate models.
 6. Score candidate models against task-specific success criteria.
 7. Estimate cost savings.
 8. Generate a recommendation report with confidence, evidence type, and caveats.
@@ -263,7 +263,7 @@ Example:
 
 ## 10. Candidate Model Selection
 
-The system should test multiple cheaper models against each task family.
+The system should test multiple cheaper or newer models against each task family.
 
 Candidate selection factors:
 

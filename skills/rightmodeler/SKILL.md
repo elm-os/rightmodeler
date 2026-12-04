@@ -227,7 +227,8 @@ Leave `CANDIDATE_ARGS` empty unless the user named models to try, asked for newe
 asked for older or specific release dates, for example
 `CANDIDATE_ARGS=(--candidate openai/gpt-6-luna)`, `CANDIDATE_ARGS=(--include-newer)` or
 `CANDIDATE_ARGS=(--released-since 365d)`. `--candidate` cannot be combined with the release-date
-options or with `--include-newer`; `--include-newer` works with the release-date options. Pass the same `CANDIDATE_ARGS` on every later command for the same store: a command
+options or with `--include-newer`; `--include-newer` works with the release-date options. Pass
+the same `CANDIDATE_ARGS` on every later command for the same store: a command
 without them goes back to the default shortlist.
 
 ```bash
@@ -353,7 +354,8 @@ Candidate selection adds these exit-2 codes. Each fires before any model call. R
 either changes what replay spends on:
 
 - `no_recent_candidates`: no model cheaper than a recorded model (with `--include-newer`, no
-  model cheaper than it or released after it) was released inside the release window. Offer the remedy's choices: an earlier `--released-since`, models named with
+  model cheaper than it or released after it) was released inside the release window. Offer the
+  remedy's choices: an earlier `--released-since`, models named with
   `--candidate`, or `--catalog-reference` when the catalog's dates are placeholders.
 - `release_dates_unavailable`: a release-date option or `--include-newer` was passed, but the
   catalog has no usable release dates. Offer `--catalog-reference`, `--candidate`, or removing
@@ -404,8 +406,9 @@ makes that change by hand. Relay the judge's preference from that section as the
 opinion, asked only on the cases where the candidate's answer was not judged equivalent to the
 accepted output; it is not a quality measurement and not a release gate. Never call the
 candidate better, improved or smarter, and never turn the preference into a percentage. An
-`unanswered` count means a preference call failed; it is asked again the next time the replay
-stage runs, not on a plain rerun of a finished store.
+`unanswered` count means a preference call failed or its answer was written under an older
+rubric version; it is asked again the next time the replay stage runs, not on a plain rerun of
+a finished store.
 
 Treat family verdicts as the decision unit. Do not promote a single successful case
 into a family recommendation. Exit 0 can still contain useful rejects and
@@ -450,7 +453,8 @@ Apply exit codes are command-specific: 0 means the dry run is clean or changes w
 applied, 1 means a machine gate refused the change, 2 means the store has no completed
 run, and 10 or greater means a runtime failure. A refusal with `candidate_costs_more` means
 every recommended family is report only; with `candidate_price_unknown`, the stored evidence
-lacks a list price it needs, and the remedy is to run `init` again. Report either and stop. On exit 2, read the JSON error on stderr,
+lacks a list price it needs, and the remedy is to run `init` again. Report either and stop. On
+exit 2, read the JSON error on stderr,
 such as `stage_not_completed`, and handle it as in section 7. If the dry run exits 0,
 run the same command without `--dry-run` to open the draft pull request and request
 review from the resolved owners.
