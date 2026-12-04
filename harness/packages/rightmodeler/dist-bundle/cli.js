@@ -41142,7 +41142,7 @@ function applicableVerdicts(verdicts) {
     );
     if (pricierThanRecorded(listPrices) !== void 0) {
       reportOnly.push(applyVerdict);
-    } else if (listPrices.candidate === null || listPrices.callSites.length === 0 || listPrices.callSites.some(({ recorded }) => recorded === null) || swaps.some(
+    } else if (listPrices.candidate === null || listPrices.callSites.every(({ recorded }) => recorded === null) || swaps.some(
       ({ stepRecord, toModel }) => toModel !== listPrices.candidateId || !priced.has(stepRecord.stepId)
     )) {
       unknownPrice.push(applyVerdict);

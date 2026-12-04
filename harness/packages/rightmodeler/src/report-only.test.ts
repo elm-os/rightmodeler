@@ -6,12 +6,21 @@ import {
 } from "@rightmodeler/kernel";
 import { describe, expect, it } from "vitest";
 
+import type { Ledger, ModelPricing } from "@rightmodeler/core";
+
+import {
+  applicableVerdicts,
+  applyListPrices,
+  type ApplyVerdict,
+} from "./apply/orchestrator.js";
 import {
   approvableFamilies,
   blockedFamilyDiagnosis,
   clearedEveryGate,
   familyDecision,
+  familyOutcomesFromLedger,
   isReportOnlyRecommendation,
+  releasePolicy,
   reportOnlyFor,
 } from "./pipeline.js";
 
@@ -262,5 +271,226 @@ describe("report-only family decision", () => {
     expect(
       approvableFamilies(families).map(({ familyId }) => familyId),
     ).toEqual(["classify", "extract"]);
+  });
+});
+
+describe("unknown recorded prices", () => {
+  type Plan = Parameters<typeof familyOutcomesFromLedger>[1];
+  type Replay = Parameters<typeof familyOutcomesFromLedger>[2];
+  type Recorded = "known" | "omitted" | "null";
+
+  const familyId = "fam";
+  const evidenceQuestionId = "eq-1";
+  const steps = ["step-a", "step-b", "step-c"];
+  const knownPricing = { input: 0.000_001, output: 0.000_001 };
+  // Enough passing cases to clear the default floor on the held-out half.
+  const cases = [
+    ...Array.from({ length: 12 }, (_, index) => ({
+      caseId: `s${String(index).padStart(2, "0")}`,
+      split: "shortlist" as const,
+    })),
+    ...Array.from({ length: 24 }, (_, index) => ({
+      caseId: `h${String(index).padStart(2, "0")}`,
+      split: "holdout" as const,
+    })),
+  ].map((item, index) => ({ ...item, stepId: steps[index % 3]! }));
+
+  const plan: Plan = {
+    top: 1,
+    includeFreeModels: false,
+    allowModels: [],
+    denyModels: [],
+    releasedSince: null,
+    releasedUntil: null,
+    namedCandidates: [],
+    sampleSizes: { [familyId]: cases.length },
+    familyPlans: [],
+    steps: steps.map((stepId) => ({
+      family: familyId,
+      stepId,
+      evidenceQuestionId,
+      currentModel: "acme/large-1",
+      needsTools: false,
+      needsStructuredOutput: false,
+      observedContextTokens: 10,
+    })),
+    cases: cases.map(({ caseId, split, stepId }) => ({
+      family: familyId,
+      caseId,
+      stepId,
+      trajectoryId: `t-${caseId}`,
+      corpusSplit: split,
+      task: "task",
+      messages: [{ role: "user", content: "question" }],
+      contextTokens: 10,
+      maxOutputTokens: 64,
+      referenceOutput: "accepted answer",
+    })),
+  };
+
+  // One call site with a recorded price, one where the replay output leaves
+  // currentPricing out (the catalog has no single entry for its model) and
+  // one where it is null (the entry has no price).
+  function replay(
+    candidatePricing: ModelPricing,
+    recorded: readonly Recorded[] = ["known", "omitted", "null"],
+  ): Replay {
+    return {
+      completed: cases.length,
+      skipped: 0,
+      candidates: steps.map((stepId, index) => ({
+        stepId,
+        candidates: [
+          {
+            id: candidateId,
+            family: "acme",
+            contextLength: 100_000,
+            pricing: candidatePricing,
+            supportsTools: true,
+            supportsStructuredOutput: true,
+          },
+        ],
+        droppedByTop: 0,
+        droppedFreeModels: 0,
+        droppedByOutputCeiling: 0,
+        droppedByReleaseWindow: 0,
+        ...(recorded[index] === "known"
+          ? { currentPricing: knownPricing }
+          : recorded[index] === "null"
+            ? { currentPricing: null }
+            : {}),
+      })),
+      evaluation: {
+        evaluatorKind: "judge",
+        gateMetric: "replacement-quality",
+        assessmentAbsences: [],
+      },
+      familyBlocks: [],
+    };
+  }
+
+  const executions = cases.map(({ caseId, split, stepId }) => ({
+    executionId: `x-${caseId}`,
+    evidenceQuestionId,
+    caseId,
+    stepId,
+    candidateId,
+    trajectoryId: `t-${caseId}`,
+    corpusSplit: split,
+    selectionStage: split,
+    terminalOutcome: "success" as const,
+    finalOutput: "accepted answer",
+    attribution: "ok" as const,
+  }));
+  const ledger: Ledger = {
+    executions,
+    requestAttempts: [],
+    assessments: executions.map(({ executionId }) => ({
+      assessmentId: `a-${executionId}`,
+      executionId,
+      evaluatorId: "judge",
+      metricName: "replacement-quality",
+      score: 1,
+      passed: true,
+      rubricVersion: "equivalence-v1",
+      artifactRef: { judgeModel: "gamma/judge", orderConsistent: true },
+    })),
+    preferences: [],
+    spendEvents: [],
+    cascadeFindings: [],
+    lifecycleEvents: [],
+    droppedRows: 0,
+  };
+
+  async function outcome(replayOutput: Replay) {
+    const { families } = await familyOutcomesFromLedger(
+      ledger,
+      plan,
+      replayOutput,
+      [
+        {
+          family: familyId,
+          multiplier: 1,
+          baseMultiplier: 1,
+          baseSource: "default",
+          referenceCount: 0,
+          verifiedCuratedReferences: 0,
+        },
+      ],
+      releasePolicy(undefined).gate,
+    );
+    expect(families).toHaveLength(1);
+    const family = families[0]!;
+    // The apply verdict carries the list prices from the same replay output,
+    // a missing currentPricing read as null, as prepareApply reads it.
+    const applyVerdict: ApplyVerdict = {
+      verdict: family.verdict,
+      releaseGates: family.gates,
+      cascadeStatus: "not-required",
+      evidence: { revision: "a".repeat(40), corpusVersionId: "corpus-1" },
+      swaps: [],
+      blastRadius: { familyId, files: [], downstreamFiles: [], owners: [] },
+      caps: [],
+      receipts: {
+        winnerCostPerCaseUsd: null,
+        incumbentCostPerCaseUsd: null,
+        costDeltaPct: null,
+        winnerLatencyP50Ms: null,
+      },
+      listPrices: applyListPrices(
+        candidateId,
+        replayOutput.candidates[0]!.candidates[0]!.pricing ?? null,
+        replayOutput.candidates.map(({ stepId, currentPricing }) => ({
+          stepId,
+          recordedPricing: currentPricing ?? null,
+        })),
+      ),
+    };
+    const split = applicableVerdicts([applyVerdict]);
+    return {
+      family,
+      split: {
+        selected: split.selected.length,
+        reportOnly: split.reportOnly.length,
+        unknownPrice: split.unknownPrice.length,
+      },
+    };
+  }
+
+  it("recommends a candidate cheaper than the one known recorded price of three call sites", async () => {
+    const { family, split } = await outcome(
+      replay({ input: 0.000_000_5, output: 0.000_000_5 }),
+    );
+    expect(family.verdict.decision).toBe("recommend");
+    expect(family.decisionDisplay).toBe("recommend");
+    expect(family.effectiveRecommendation).toBe(true);
+    expect(family.reportOnly).toBeUndefined();
+    expect(split).toEqual({ selected: 1, reportOnly: 0, unknownPrice: 0 });
+  });
+
+  it("labels report only a candidate above the one known recorded price of three call sites", async () => {
+    const { family, split } = await outcome(
+      replay({ input: 0.000_002, output: 0.000_002 }),
+    );
+    expect(family.decisionDisplay).toBe("recommend (report only)");
+    expect(family.effectiveRecommendation).toBe(false);
+    expect(family.reportOnly).toEqual({
+      reason: "candidate_costs_more",
+      candidateId,
+      candidateUsdPerMillion: 2,
+      recordedUsdPerMillion: 1,
+    });
+    expect(split).toEqual({ selected: 0, reportOnly: 1, unknownPrice: 0 });
+  });
+
+  it("cannot apply when no call site has a known recorded price", async () => {
+    const { split } = await outcome(
+      replay({ input: 0.000_000_5, output: 0.000_000_5 }, [
+        "null",
+        "omitted",
+        "null",
+      ]),
+    );
+    expect(split).toEqual({ selected: 0, reportOnly: 0, unknownPrice: 1 });
   });
 });

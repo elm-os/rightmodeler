@@ -144,8 +144,10 @@ export function pricierThanRecorded(prices: ApplyListPrices):
 
 // Splits the recommended, cascade-clear families by list price. Only
 // `selected` may reach a pull request: a family whose candidate costs more at
-// any call site is report only, and one whose prices are not all known
-// cannot show that it does not cost more.
+// any call site with a known recorded price is report only, and one whose
+// candidate price is unknown, or that has no known recorded price at all,
+// cannot show that it does not cost more. A call site without a recorded
+// price does not block a swap the other call sites price, as in 0.6.5.
 export function applicableVerdicts(verdicts: readonly ApplyVerdict[]): {
   readonly selected: ApplyVerdict[];
   readonly reportOnly: ApplyVerdict[];
@@ -172,8 +174,7 @@ export function applicableVerdicts(verdicts: readonly ApplyVerdict[]): {
       reportOnly.push(applyVerdict);
     } else if (
       listPrices.candidate === null ||
-      listPrices.callSites.length === 0 ||
-      listPrices.callSites.some(({ recorded }) => recorded === null) ||
+      listPrices.callSites.every(({ recorded }) => recorded === null) ||
       swaps.some(
         ({ stepRecord, toModel }) =>
           toModel !== listPrices.candidateId || !priced.has(stepRecord.stepId),
