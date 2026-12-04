@@ -31,7 +31,7 @@ For a ready workflow that uses `GITHUB_TOKEN`, see [GitHub Actions](github-actio
 
 `apply` needs:
 
-- a completed `init` run whose report recommends at least one swap;
+- a completed `init` run whose report recommends at least one swap that does not cost more than the recorded model;
 - local `HEAD` on a branch and equal to the evidence revision, and that branch on GitHub at the same revision (the branch becomes the pull request base);
 - no uncommitted change to any file the swap touches.
 
@@ -48,6 +48,8 @@ Reviewers:
 
 The branch is `<prefix>swap-<family>-<digest prefix>`, where the prefix is the one most common among the repository's recent branches, or `rightmodeler/` when no branch has one. The title is `perf(models): swap <families>` when the repository uses conventional commits, and `Swap <families> models` otherwise. The body is the repository's pull request template, if it has one, followed by the `## Rightmodeler evidence` table: revision, corpus version, and per family the decision, evaluators, cascade status, worst-case bound, models, cost per case, latency, caps and case IDs. Case IDs are SHA-256 digests of the replayed cases, never prompts. With `--code-graph <path>`, a `## Code context (Graphify)` section for the swapped call sites follows the table; the owners it lists are never requested as reviewers.
 
+A family shown as `recommend (report only)` cleared every release gate with a candidate whose list price is above the recorded model's, so `apply` leaves it out: when every recommended family is report only, it refuses with `candidate_costs_more`; otherwise the other families proceed, and the `dry_run`, `applied` and `existing` results name the ones left out in `reportOnlyFamilies`. To make such a change, edit the model identifier by hand.
+
 Rerunning `apply` for the same evidence returns the same open pull request with `status: "existing"` and requests reviewers again only if the first attempt left no record of them.
 
 ## Refusal codes
@@ -56,6 +58,8 @@ A refusal exits `1` and prints a result with `status: "refused"` and one or more
 
 Apply:
 
+- `candidate_price_unknown`: the stored evidence does not carry the list price of a validated candidate, or of the recorded model at any call site of its family, so rightmodeler cannot show that the swap does not cost more. Run `init` again to refresh the evidence. A call site with no recorded price does not refuse on its own: the candidate is compared with the call sites that record one.
+- `candidate_costs_more`: every validated candidate costs more than the recorded model at a call site that records a price, so the result is report only and no pull request is opened. `detail.families` gives each family's candidate and both list prices in USD per million tokens.
 - `no_confirmed_recommendation`: no recommended family has confirmed or not-required cascade evidence.
 - `release_gate_failed`: at least one release gate is not green.
 - `inconsistent_evidence`: the selected families do not share one evidence revision, corpus and gate policy.

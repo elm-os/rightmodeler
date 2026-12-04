@@ -10,8 +10,9 @@ We think the biggest bottleneck in maintaining software is the human in the loop
 judgment, the work. We are solving it first for production AI systems.
 
 The first product is a validation framework for model swaps. It validates swaps to cheaper or newer
-models on your production traces and opens each one that clears every release gate as a draft pull
-request that changes only model identifiers, with the evidence attached. rightmodeler takes the
+models on your production traces and opens each one that clears every release gate, and does not
+cost more, as a draft pull request that changes only model identifiers, with the evidence attached.
+A candidate that costs more is reported, and a person makes that change. rightmodeler takes the
 work out of the loop, not the judgment: today, the final yes stays yours.
 
 The direction is autonomous self-maintenance and optimization of production AI systems, reached
@@ -61,8 +62,10 @@ on cheaper or newer candidate models from your provider's live catalog, and has 
 different vendor, or your own evaluator, grade every answer against the output you accepted. Replay
 sends recorded text conversations: cases whose conversation carries tool calls, tool definitions or
 non-text parts are left out of the replay sample today, and the run says how many. A swap that
-clears every release gate becomes a draft pull request that changes only model identifiers, with
-the evidence attached.
+clears every release gate and does not cost more becomes a draft pull request that changes only
+model identifiers, with the evidence attached. By default the shortlist takes models that cost less
+than the recorded one; `--include-newer` adds models released after it at any price, and
+`--candidate` tests the models you name at any price. A candidate that costs more is report only.
 
 A swap is safe, in rightmodeler's terms, when it clears every release gate on your own traces:
 agreement with the outputs you accepted, at a statistical lower bound that reaches your quality
@@ -74,7 +77,8 @@ The rightmodeler agent, self-hosted today, runs the maintenance loop on a schedu
 catalog and price check that flags cheaper new or repriced models, a daily drift check on new
 traces whose proposals a person approves, one regression replay for each merged swap set, and
 follow-up on swap pull requests as review and CI report back. On your word it replays new
-candidates; once a replay clears every gate, it opens the draft pull request. It never merges.
+candidates; once a replay clears every gate, it opens the draft pull request, unless the candidate
+costs more, which it only reports. It never merges.
 
 A person still sets the policy (the quality floor, which models are allowed, an optional spend
 cap), gives the agent the word before it replays a new candidate, and merges the swaps they
@@ -107,8 +111,9 @@ rightmodeler does not:
 Not in scope today:
 
 - Merging, deploying or swapping a model on its own. Only a person merges.
-- Validating newer models that do not cost less than the recorded model; support ships in a later
-  release. Candidates must cost less than the recorded model, even when named with `--candidate`.
+- Opening a pull request for a model that costs more than the recorded one. Such a candidate is
+  validated and reported (report only), with its cost change and the judge's preference beside the
+  evidence; a person makes that change by hand.
 - Tuning reasoning effort, prompts or retries.
 - Ranking candidates on your own token mix, measuring savings after merge, latency budgets, or
   latency comparisons with the current model.

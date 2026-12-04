@@ -6,7 +6,7 @@ description: >-
   production. Drive the installed rightmodeler TypeScript CLI through its resumable
   pipeline, interpret its machine protocol, present per-family verdicts, and open a
   draft pull request that changes only model identifiers when a swap clears every
-  release gate.
+  release gate and does not cost more than the recorded model.
   Use when the user wants to validate or test a swap to a cheaper or newer model
   before production, check whether a cheaper or newer model matches the outputs they
   accepted, cut model spend, right-size models per task, benchmark cheaper or newer
@@ -55,8 +55,10 @@ Ask only for inputs that are not already known:
 - Model, provider, quality, or ownership constraints that affect the run.
 - Models the user wants tried, if any. By default rightmodeler tries only models that cost
   less than the recorded one and were released in the last 90 days. Name models with
-  `--candidate`, or move the window with `--released-since` or `--released-until`, only when
-  the user asks.
+  `--candidate`, add newer models at any price with `--include-newer`, or move the window with
+  `--released-since` or `--released-until`, only when the user asks. A candidate that costs
+  more than the recorded model is report only: rightmodeler replays, judges and reports it, and
+  never opens a pull request for it. Say so before the run when the user asks for one.
 
 Never ask for, read, echo, or store an API key or login token, and never open `~/.claude`,
 the Keychain, or `~/.codex/auth.json`. The user sets the named environment variable in their
@@ -121,7 +123,12 @@ installation or command-line failure. There is no fallback engine.
 The shipped docs describe the version actually installed and take precedence over
 this runbook if versions differ. If `init --help` does not list `--route`, the installed
 CLI predates plan routes; use an API route. If it does not list `--candidate`, the installed
-CLI predates candidate selection options; leave `CANDIDATE_ARGS` empty.
+CLI predates candidate selection options; leave `CANDIDATE_ARGS` empty. If it lists
+`--include-newer`, named models are tried at any price, and `--include-newer` may be passed
+when the user asks for newer models; a candidate that costs more is report only. If it does not
+list `--include-newer`, the installed CLI tries only models that cost less than the recorded
+one, named ones included: name only such models, never pass `--include-newer`, and tell the
+user that newer models that cost more need a later CLI version.
 
 ### Windows PowerShell
 
@@ -185,8 +192,11 @@ public list); `--header 'name: value'`, repeatable, for a gateway that routes on
 headers, never for a secret; `--max-concurrency <n>` for the maximum concurrent provider
 requests, or on a plan route the maximum CLI processes at once, not a limit on calls;
 `--matchers <path>` for a declarative matcher definitions JSON file; `--candidate <id>`,
-repeatable, to replay exactly the models the user names, in each family where each one is
-cheaper than the recorded models and fits every call site, whatever its release date;
+repeatable, to replay exactly the models the user names, in each family where each one fits
+every call site, at any price and whatever its release date (an installed CLI without
+`--include-newer` takes only named models that cost less, as section 3 says);
+`--include-newer` to also shortlist models released after the recorded model, at any price
+(not with `--candidate`);
 `--released-since <date-or-days>` (a date such as `2026-01-01`, or `365d`) and
 `--released-until <date>` to move the release window from its default of the 90 days before
 the shortlist is planned; and
@@ -213,10 +223,11 @@ the recorded model's.
 This run never reads a route saved by an interactive `init` or `estimate`. To reuse one, ask
 the user for the flags that run printed.
 
-Leave `CANDIDATE_ARGS` empty unless the user named models to try or asked for older or
-specific release dates, for example `CANDIDATE_ARGS=(--candidate openai/gpt-6-luna)` or
+Leave `CANDIDATE_ARGS` empty unless the user named models to try, asked for newer models, or
+asked for older or specific release dates, for example
+`CANDIDATE_ARGS=(--candidate openai/gpt-6-luna)`, `CANDIDATE_ARGS=(--include-newer)` or
 `CANDIDATE_ARGS=(--released-since 365d)`. `--candidate` cannot be combined with the release-date
-options. Pass the same `CANDIDATE_ARGS` on every later command for the same store: a command
+options or with `--include-newer`; `--include-newer` works with the release-date options. Pass the same `CANDIDATE_ARGS` on every later command for the same store: a command
 without them goes back to the default shortlist.
 
 ```bash
@@ -297,7 +308,9 @@ Use the pipeline contract from `rightmodeler docs exit-codes`:
 
 For exit 0 or 1, require a final JSONL `result` event. For exit 1, also require
 `result.recommendationExists` to be true. For a complete exit-0 run, require it to
-be false. Partial runs can exit 0 without a recommendation.
+be false. Partial runs can exit 0 without a recommendation. A complete exit-0 run can still
+hold validated swaps that cost more than the recorded model: `result.reportOnlyExists` is then
+true. Present them as section 8 says; they are not recommendations to apply.
 
 For exit 2 or 3, parse stderr as exactly one JSON object with `code`, `message`, and
 `remedy`. Stdout may contain valid events for stages completed before the boundary.
@@ -339,11 +352,12 @@ Candidate selection adds these exit-2 codes. Each fires before any model call. R
 `message` and `remedy`, and ask the user before widening the window or naming models, because
 either changes what replay spends on:
 
-- `no_recent_candidates`: no model cheaper than a recorded model was released inside the
-  release window. Offer the remedy's choices: an earlier `--released-since`, models named with
+- `no_recent_candidates`: no model cheaper than a recorded model (with `--include-newer`, no
+  model cheaper than it or released after it) was released inside the release window. Offer the remedy's choices: an earlier `--released-since`, models named with
   `--candidate`, or `--catalog-reference` when the catalog's dates are placeholders.
-- `release_dates_unavailable`: a release-date option was passed, but the catalog has no usable
-  release dates. Offer `--catalog-reference`, `--candidate`, or removing the date options.
+- `release_dates_unavailable`: a release-date option or `--include-newer` was passed, but the
+  catalog has no usable release dates. Offer `--catalog-reference`, `--candidate`, or removing
+  those options.
 - `unknown_candidate`: a `--candidate` is not in the provider catalog, or matches more than one
   model. Ask the user which catalog id they meant.
 - `named_candidates_ineligible`: no named model can be tried at any call site; the message gives
@@ -363,7 +377,7 @@ For exit 0 or 1, read the final result event and present one row per entry in
 before summarizing. Include:
 
 - Family identifier.
-- Decision and whether it is an effective recommendation.
+- Decision (`decisionDisplay`) and whether it is an effective recommendation.
 - Selected candidate, if any.
 - Evaluator pass rates, availability, and worst-case bound.
 - Confirmation status and any blocker.
@@ -379,7 +393,19 @@ list-price equivalent drawn from the plan's allowance, not a bill. Report every 
 event with its `code` and `message`; on a plan route these include `plan_route_key_withheld`,
 `plan_usage_warning`, `codex_global_instructions`, `judge_vendor_candidates_dropped`, and
 `plan_route_cases_left_out`. Candidate selection can add `release_window_skipped`,
-`shortlist_no_recent_candidates`, and `shortlist_candidate_left_out`.
+`shortlist_no_recent_candidates`, `shortlist_candidate_left_out`,
+`newer_release_date_unknown`, and `report_only_candidate`.
+
+A family shown as `recommend (report only)` cleared every release gate with a candidate whose
+list price is above the recorded model's. Present it as validated but not applied: name the
+candidate and the recorded model, both list prices and the measured cost per case from the
+report's `Candidates that cost more than the recorded model` section, and say that a person
+makes that change by hand. Relay the judge's preference from that section as the judge's
+opinion, asked only on the cases where the candidate's answer was not judged equivalent to the
+accepted output; it is not a quality measurement and not a release gate. Never call the
+candidate better, improved or smarter, and never turn the preference into a percentage. An
+`unanswered` count means a preference call failed; it is asked again the next time the replay
+stage runs, not on a plain rerun of a finished store.
 
 Treat family verdicts as the decision unit. Do not promote a single successful case
 into a family recommendation. Exit 0 can still contain useful rejects and
@@ -388,7 +414,10 @@ abstentions; present them instead of saying that nothing happened.
 ## 9. Apply and watch a validated swap
 
 Only proceed when the complete result has an effective recommendation. `apply`
-runs the machine gates and opens a draft pull request. It does not merge.
+runs the machine gates and opens a draft pull request. It does not merge. Never run `apply`
+for a family shown as `recommend (report only)`: rightmodeler does not open a pull request for a
+candidate that costs more. When a run mixes both, `apply` opens the pull request for the other
+families and names the report-only ones in `reportOnlyFamilies`.
 
 `GITHUB_TOKEN_ENV` below names the environment variable that holds the GitHub token;
 never pass the token itself. A GitHub App installation token or a classic token with the
@@ -419,7 +448,9 @@ GITHUB_TOKEN_ENV=GITHUB_TOKEN
 
 Apply exit codes are command-specific: 0 means the dry run is clean or changes were
 applied, 1 means a machine gate refused the change, 2 means the store has no completed
-run, and 10 or greater means a runtime failure. On exit 2, read the JSON error on stderr,
+run, and 10 or greater means a runtime failure. A refusal with `candidate_costs_more` means
+every recommended family is report only; with `candidate_price_unknown`, the stored evidence
+lacks a list price it needs, and the remedy is to run `init` again. Report either and stop. On exit 2, read the JSON error on stderr,
 such as `stage_not_completed`, and handle it as in section 7. If the dry run exits 0,
 run the same command without `--dry-run` to open the draft pull request and request
 review from the resolved owners.
