@@ -17,7 +17,7 @@ export interface JudgeChatRequest {
   readonly responseFormat?: {
     readonly type: "json_schema";
     readonly json_schema: {
-      readonly name: "verdict";
+      readonly name: string;
       readonly strict: true;
       readonly schema: Readonly<Record<string, unknown>>;
     };
@@ -261,10 +261,7 @@ async function judgeOnce(
   return parseJudgeOutput(response.content);
 }
 
-function fencedBlock(
-  label: "TASK" | "REFERENCE" | "CANDIDATE",
-  text: string,
-): string {
+export function fencedBlock(label: string, text: string): string {
   const characters = Array.from(text);
   let body = text;
   if (characters.length > INPUT_CHARACTER_CAP) {
@@ -316,7 +313,7 @@ function parseJudgeOutput(response: string): JudgeOutput {
   };
 }
 
-function extractJudgeJson(response: string): string {
+export function extractJudgeJson(response: string): string {
   const trimmed = response.trim();
   const fenced = trimmed.match(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i);
   const content = (fenced?.[1] ?? trimmed).trim();
