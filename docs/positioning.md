@@ -117,8 +117,7 @@ file you point it at, say "the traces you already have", not "production traces"
 
 An app that records no prompts can validate on reference cases: test inputs run through its own
 prompt builders, each with an output the team accepts. Say "reference cases", not "production
-traces" and not "synthetic data", and say that a verdict on them measures agreement with the
-outputs in that file.
+traces" and not "synthetic data".
 
 ### What safe means
 
