@@ -384,8 +384,10 @@ async function exec(stdin) {
     ? JSON.stringify(preferenceAnswer(stdin, digest))
     : instructions.startsWith("You are a strict evaluation judge.")
       ? JSON.stringify({
-          verdict: "equivalent",
-          score: 1,
+          // As in the stub provider: a case marked STUB_JUDGE_DIVERGENT is never equivalent.
+          ...(stdin.includes("STUB_JUDGE_DIVERGENT")
+            ? { verdict: "divergent", score: 0 }
+            : { verdict: "equivalent", score: 1 }),
           justification: `Deterministic judge result ${digest}.`,
         })
       : `Deterministic reply ${digest}`;

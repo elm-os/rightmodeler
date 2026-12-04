@@ -397,9 +397,12 @@ export async function startStubProvider({
       const promptTokens = Math.max(8, Math.ceil(messageText.length / 4));
       const empty = request.headers["x-stub-empty"] !== undefined;
       const completionTokens = empty ? 0 : 12;
+      // STUB_JUDGE_DIVERGENT makes every gate judgement of a case divergent,
+      // for tests that need an exact count of differing cases.
       const judgeVerdict =
-        messageText.includes("STUB_JUDGE_DISAGREEMENT") &&
-        Number.parseInt(digest[0], 16) % 2 === 0
+        messageText.includes("STUB_JUDGE_DIVERGENT") ||
+        (messageText.includes("STUB_JUDGE_DISAGREEMENT") &&
+          Number.parseInt(digest[0], 16) % 2 === 0)
           ? "divergent"
           : "equivalent";
       const content = judgeModel

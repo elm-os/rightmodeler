@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 import type { JsonValue } from "@rightmodeler/core";
-import { judgePreference } from "@rightmodeler/kernel";
+import { judgeExecution, judgePreference } from "@rightmodeler/kernel";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { PlanLoginError, PlanRouteUnavailableError } from "./plan-route.js";
@@ -220,6 +220,31 @@ describe("claude-login adapter", () => {
     );
     expect(response.substitution).toBeUndefined();
     expect(correctedResponse.substitution).toBeUndefined();
+  });
+
+  it("judges a case marked STUB_JUDGE_DIVERGENT divergent in both orders", async () => {
+    const harness = await planStubHarness();
+    const judge = (reference: string) =>
+      judgeExecution({
+        chat: async (request) =>
+          harness.provider.chat({
+            model: request.model,
+            messages: request.messages,
+            responseFormat: request.responseFormat as JsonValue,
+          }),
+        judgeModel: haiku,
+        supportsStructuredOutput: true,
+        task: "Say hello.",
+        reference,
+        candidate: "Deterministic reply 0123456789ab",
+      });
+
+    await expect(judge("Hello there.")).resolves.toMatchObject({
+      verdict: "equivalent",
+    });
+    await expect(
+      judge("Hello there. STUB_JUDGE_DIVERGENT"),
+    ).resolves.toMatchObject({ verdict: "divergent", orderConsistent: true });
   });
 
   it("answers a preference request for the response that starts with its own reply", async () => {

@@ -13,7 +13,7 @@ import { basename, delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { JsonValue } from "@rightmodeler/core";
-import { judgePreference } from "@rightmodeler/kernel";
+import { judgeExecution, judgePreference } from "@rightmodeler/kernel";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createCodexLoginProvider } from "./codex-route.js";
@@ -340,6 +340,31 @@ describe("codex-login adapter", () => {
         justification: `Deterministic judge result ${digest(user)}.`,
       }),
     );
+  });
+
+  it("judges a case marked STUB_JUDGE_DIVERGENT divergent in both orders", async () => {
+    const harness = await codexHarness();
+    const judge = (reference: string) =>
+      judgeExecution({
+        chat: async (request) =>
+          harness.provider.chat({
+            model: request.model,
+            messages: request.messages,
+            responseFormat: request.responseFormat as JsonValue,
+          }),
+        judgeModel: luna,
+        supportsStructuredOutput: true,
+        task: "Say hello.",
+        reference,
+        candidate: "Deterministic reply 0123456789ab",
+      });
+
+    await expect(judge("Hello there.")).resolves.toMatchObject({
+      verdict: "equivalent",
+    });
+    await expect(
+      judge("Hello there. STUB_JUDGE_DIVERGENT"),
+    ).resolves.toMatchObject({ verdict: "divergent", orderConsistent: true });
   });
 
   it("answers a preference request for the response that starts with its own reply", async () => {

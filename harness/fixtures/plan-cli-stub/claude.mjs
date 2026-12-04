@@ -288,11 +288,13 @@ async function modelCall(stdin) {
     "You are a strict evaluation judge comparing two responses to the same request.",
   );
   const quoted = judge && hasFault("quoted-justification");
+  // As in the stub provider: a case marked STUB_JUDGE_DIVERGENT is never equivalent.
+  const divergent = judge && stdin.includes("STUB_JUDGE_DIVERGENT");
   const verdict = preference
     ? preferenceAnswer(stdin, digest)
     : {
-        verdict: "equivalent",
-        score: 1,
+        verdict: divergent ? "divergent" : "equivalent",
+        score: divergent ? 0 : 1,
         justification: quoted
           ? 'Candidate conveys the identical meaning as the reference sentence, paraphrasing "prior to its debut performance" as "before performing it publicly for the first time".'
           : `Deterministic judge result ${digest}.`,
