@@ -650,5 +650,22 @@ describe("scan", () => {
       expect(records).toHaveLength(1);
       expect(records[0]!.currentModel).toBe(expected);
     });
+
+    it("reads the wrapper argument in Python too", async () => {
+      const root = await mkdtemp(join(tmpdir(), "rightmodeler-scanner-py-"));
+      temporaryDirectories.push(root);
+      await writeFile(
+        join(root, "app.py"),
+        [
+          "from openai import OpenAI",
+          "def answer(client, messages):",
+          '    return client.chat.completions.create(model=pick("router"), messages=messages)',
+        ].join("\n"),
+      );
+
+      const records = scan(root, createMatcherRegistry(), "p");
+      expect(records).toHaveLength(1);
+      expect(records[0]!.currentModel).toBe("router");
+    });
   });
 });
