@@ -970,32 +970,45 @@ describe("built CLI pipeline", () => {
           "lite-1",
           "--candidate",
           "acme/max-1",
+          "--candidate",
+          "large-1",
         ],
         env,
       );
       expect(named.code, named.stderr).toBe(0);
       expect(JSON.parse(named.stdout)).toMatchObject({
         releaseWindow: null,
-        namedCandidates: ["acme/max-1", "lite-1"],
+        namedCandidates: ["acme/max-1", "large-1", "lite-1"],
         shortlist: [
           {
             candidateIds: ["acme/lite-1", "acme/max-1"],
             droppedByReleaseWindow: 0,
+            namedCandidatesLeftOut: [
+              { modelId: "acme/large-1", reason: "it is the current model" },
+            ],
           },
           {
             candidateIds: ["acme/lite-1", "acme/max-1"],
             droppedByReleaseWindow: 0,
+            namedCandidatesLeftOut: [
+              { modelId: "acme/large-1", reason: "it is the current model" },
+            ],
           },
         ],
       });
       expect(
-        (
-          JSON.parse(named.stdout) as {
-            shortlist: { namedCandidatesLeftOut?: unknown }[];
-          }
-        ).shortlist.map(({ namedCandidatesLeftOut }) => namedCandidatesLeftOut),
-      ).toEqual([undefined, undefined]);
-      expect(named.stderr).toBe("");
+        named.stderr
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line) as Record<string, unknown>),
+      ).toEqual([
+        {
+          event: "warning",
+          code: "shortlist_candidate_left_out",
+          message:
+            "Family summarize: --candidate acme/large-1 was left out: it is the current model.",
+        },
+      ]);
 
       const ineligible = await runCli(
         ["estimate", ...options(stub.port), "--candidate", "large-1"],

@@ -284,6 +284,26 @@ describe("shortlist invariants (exhaustive)", () => {
                       }
                     }
                   }
+
+                  const namedA = shortlist([step], catalog, {
+                    ...options,
+                    named: [a.id],
+                  })[0]!;
+                  const expectedA =
+                    recordedPrice !== null &&
+                    a.allowed &&
+                    a.price !== null &&
+                    freeOk(a)
+                      ? [a.id]
+                      : [];
+                  if (
+                    JSON.stringify(ids(namedA)) !== JSON.stringify(expectedA)
+                  ) {
+                    fail(
+                      label,
+                      `naming ${a.id} alone returned ${ids(namedA).join(",")}`,
+                    );
+                  }
                 }
               }
             }

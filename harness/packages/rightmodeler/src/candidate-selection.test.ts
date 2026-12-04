@@ -576,14 +576,24 @@ describe("candidate selection", { timeout: 120_000 }, () => {
 
   it("stops when no named model can be tried, giving each model's reason", async () => {
     const { estimate, warnings } = await project();
+    const policyDirectory = await mkdtemp(
+      join(tmpdir(), "rightmodeler-candidates-policy-"),
+    );
+    temporaryDirectories.push(policyDirectory);
+    const policyFilePath = join(policyDirectory, "policy.json");
+    await writeFile(
+      policyFilePath,
+      JSON.stringify({ denyModels: ["acme/max-1"] }),
+    );
+    const notAllowed =
+      "the release policy or the route's model list does not allow it";
 
     await expect(
-      estimate({ namedCandidates: ["large-1"] }),
+      estimate({ namedCandidates: ["acme/max-1", "large-1"], policyFilePath }),
     ).rejects.toMatchObject({
       exitCode: 2,
       code: "named_candidates_ineligible",
-      message:
-        "None of the models named with --candidate can be tried at any call site: acme/large-1: it is the current model.",
+      message: `None of the models named with --candidate can be tried at any call site: acme/large-1: it is the current model; acme/max-1: ${notAllowed}.`,
       remedy:
         "Name models that cost less than the recorded models and support what each call site needs, or remove --candidate to use the automatic shortlist.",
     });
@@ -592,6 +602,10 @@ describe("candidate selection", { timeout: 120_000 }, () => {
         code: "shortlist_candidate_left_out",
         message:
           "Family summarize: --candidate acme/large-1 was left out: it is the current model.",
+      },
+      {
+        code: "shortlist_candidate_left_out",
+        message: `Family summarize: --candidate acme/max-1 was left out: ${notAllowed}.`,
       },
     ]);
   });

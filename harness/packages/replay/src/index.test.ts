@@ -3207,6 +3207,27 @@ describe("shortlist", () => {
     ).toEqual(["vendor/free", "vendor/pricier"]);
   });
 
+  it("tries a named model that costs more and was released before the recorded model", () => {
+    const result = shortlist(
+      [step({ currentModel: "vendor/current" })],
+      [
+        entry("vendor/current", 5, since),
+        entry("vendor/pricier-older", 6, since - 100 * day),
+        entry("vendor/same-older", 5, since - day),
+      ],
+      {
+        named: ["vendor/pricier-older", "vendor/same-older"],
+        releasedWithin: { since },
+      },
+    );
+
+    expect(result[0]).toMatchObject({
+      candidates: [{ id: "vendor/same-older" }, { id: "vendor/pricier-older" }],
+      droppedByReleaseWindow: 0,
+    });
+    expect(result[0]?.namedCandidatesLeftOut).toBeUndefined();
+  });
+
   it("ignores includeNewer for named models", () => {
     const catalogWithNewer = [
       entry("vendor/current", 5, since),
