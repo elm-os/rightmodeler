@@ -18,6 +18,7 @@ export {
   AMBIGUOUS_MODEL_ID_REASON,
   AMBIGUOUS_TRACE_KEY_REASON,
   reconcile,
+  traceKeyJoin,
 } from "./reconcile.js";
 export { identifyCandidates, scan, scanRepository } from "./scan.js";
 export type { CandidateMatch, Matcher } from "./types.js";

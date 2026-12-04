@@ -77,10 +77,13 @@ before `corpus` or any paid stage. Otherwise early evidence is keyed by provider
 fallback identifiers, and can never be joined to scanner call sites without invalidating
 everything already paid for.
 
-A trace step joins a call site by trajectory position when every call site's model is unknown,
-otherwise by trace key (the literal AI SDK telemetry `functionId` the scanner records on the
-call site), otherwise by model id. A family whose name is a trace key is planned on exactly the
-call sites that carry that key, and those call sites are never assigned to another family.
+A trace step joins a call site by trace key first (the literal AI SDK telemetry `functionId` the
+scanner records on the call site) whenever the traces carry a key that some call site has. Only
+when every call site's model is unknown and no trace key matches does it join by trajectory
+position. Otherwise it joins by model id. A call site whose model is unknown takes the model its
+traces carry, also when several call sites share one key, provided those traces carry a single
+model. A family whose name is a trace key is planned on exactly the call sites that carry that
+key, and those call sites are never assigned to another family.
 
 A family without a trace key is planned only on the call sites its own trace steps matched, by
 trajectory position or by a model id that one call site alone pins. A call site belongs to one
@@ -219,6 +222,17 @@ them by name), LangChain for JavaScript and Python, LangGraph, LiteLLM, and mode
 configuration. Breadth arrives through the declarative compiler, which is the actual leverage,
 rather than through a target count. A false call site pollutes the spend map, and the spend map
 is the one artifact a human reads before authorizing spend.
+
+Tool definitions (`tool({...})`, `dynamicTool({...})`) are not call sites: they declare a tool
+for a model call and make no call themselves.
+
+Two calls with the same shape inside one enclosing function share a stepId unless a literal
+telemetry `functionId` tells them apart. A call whose `functionId` differs from every call kept
+before it in that group is kept as its own call site; the first call keeps its historical
+stepId. The rest are scanned as one call site, and for the AI SDK matchers, which read a
+`functionId`, the scan reports each such group with a `call_sites_collapsed` warning that names
+the file and lines. Other matchers merge such calls without a warning, since a `functionId`
+would not separate them.
 
 ### Evaluator discovery requires a mutation check
 

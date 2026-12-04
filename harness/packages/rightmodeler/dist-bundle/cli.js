@@ -34351,8 +34351,11 @@ var builtinMatchers = Object.freeze([
 // ../scanner/dist/reconcile.js
 var AMBIGUOUS_MODEL_ID_REASON = "multiple_call_sites_share_model_id";
 var AMBIGUOUS_TRACE_KEY_REASON = "multiple_call_sites_share_trace_key";
+function traceKeyJoin(normalizedSteps, stepRecords) {
+  return stepRecords.some((record2) => record2.traceKey !== void 0 && normalizedSteps.some((step) => step.family === record2.traceKey));
+}
 function canJoinByTrajectoryPosition(normalizedSteps, stepRecords) {
-  if (stepRecords.length === 0 || !stepRecords.every(({ currentModel }) => currentModel === null)) {
+  if (stepRecords.length === 0 || traceKeyJoin(normalizedSteps, stepRecords) || !stepRecords.every(({ currentModel }) => currentModel === null)) {
     return false;
   }
   const indexesByTrajectory = /* @__PURE__ */ new Map();
@@ -34372,6 +34375,13 @@ function enrichCallSites(traceSteps, stepRecords) {
   const firstInEveryTrajectory = /* @__PURE__ */ new Map();
   const stepsByTrajectory = /* @__PURE__ */ new Map();
   for (const traceStep of traceSteps) {
+    if (traceStep.status === "ambiguous" && traceStep.reason === AMBIGUOUS_TRACE_KEY_REASON) {
+      for (const stepId of traceStep.candidateStepIds) {
+        const models2 = modelsByStep.get(stepId) ?? /* @__PURE__ */ new Set();
+        models2.add(traceStep.normalizedStep.model);
+        modelsByStep.set(stepId, models2);
+      }
+    }
     if (traceStep.status !== "matched" || traceStep.stepId === void 0) {
       continue;
     }
@@ -46225,7 +46235,7 @@ var AVAILABILITY_FLOOR = 0.7;
 var GATE_POLICY_BASE_VERSION = "phase-a-v3";
 var REPLAY_PROMPT_REVISION = "replay-prompt-v1";
 var SCAN_REVISION = "scan-call-sites-v2";
-var TRACE_BINDING_REVISION = "sendable-cases-v1";
+var TRACE_BINDING_REVISION = "trace-key-first-v1";
 var TRACE_READER_REVISION = "gateway-exclusions-v1";
 var API_KEY_ENV_DEFAULT = "RIGHTMODELER_API_KEY";
 function auditResultKey(projectId3) {
@@ -48153,6 +48163,10 @@ async function executeReconcile(context2, inputDigestValue) {
   const maxTrajectoryLength = Math.max(
     ...ingestOutput.runs.map(({ steps }) => steps.length)
   );
+  const keyed = traceKeyJoin(
+    ingestOutput.runs.flatMap(({ steps }) => steps),
+    scanOutput.records
+  );
   const records = (() => {
     if (context2.modeBConfig !== void 0) {
       const byId = new Map(
@@ -48168,14 +48182,12 @@ async function executeReconcile(context2, inputDigestValue) {
         return record2;
       });
     }
-    if (scanOutput.records.length > maxTrajectoryLength && scanOutput.records.every(({ currentModel }) => currentModel === null)) {
+    if (!keyed && scanOutput.records.length > maxTrajectoryLength && scanOutput.records.every(({ currentModel }) => currentModel === null)) {
       return scanOutput.records.slice(0, maxTrajectoryLength);
     }
     return scanOutput.records;
   })();
-  const normalizedSteps = records.every(
-    ({ currentModel }) => currentModel === null
-  ) ? ingestOutput.runs.filter(({ steps }) => steps.length === records.length).flatMap(
+  const normalizedSteps = !keyed && records.every(({ currentModel }) => currentModel === null) ? ingestOutput.runs.filter(({ steps }) => steps.length === records.length).flatMap(
     ({ traceId, steps }) => steps.map((step) => ({ ...step, traceId }))
   ) : ingestOutput.runs.flatMap(
     ({ traceId, steps }) => steps.map((step) => ({ ...step, traceId }))

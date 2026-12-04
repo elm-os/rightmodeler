@@ -101,6 +101,7 @@ import {
   loadDeclarativeMatchers,
   reconcile,
   scanRepository,
+  traceKeyJoin,
   type DeclarativeMatcher,
 } from "@rightmodeler/scanner";
 import { z } from "zod";
@@ -255,7 +256,7 @@ const AVAILABILITY_FLOOR = 0.7;
 const GATE_POLICY_BASE_VERSION = "phase-a-v3";
 const REPLAY_PROMPT_REVISION = "replay-prompt-v1";
 const SCAN_REVISION = "scan-call-sites-v2";
-const TRACE_BINDING_REVISION = "sendable-cases-v1";
+const TRACE_BINDING_REVISION = "trace-key-first-v1";
 const TRACE_READER_REVISION = "gateway-exclusions-v1";
 const API_KEY_ENV_DEFAULT = "RIGHTMODELER_API_KEY";
 
@@ -2920,6 +2921,11 @@ async function executeReconcile(
   const maxTrajectoryLength = Math.max(
     ...ingestOutput.runs.map(({ steps }) => steps.length),
   );
+  // With a functionId join, the position-only trimming below would drop named call sites.
+  const keyed = traceKeyJoin(
+    ingestOutput.runs.flatMap(({ steps }) => steps),
+    scanOutput.records,
+  );
   const records = (() => {
     if (context.modeBConfig !== undefined) {
       const byId = new Map(
@@ -2936,6 +2942,7 @@ async function executeReconcile(
       });
     }
     if (
+      !keyed &&
       scanOutput.records.length > maxTrajectoryLength &&
       scanOutput.records.every(({ currentModel }) => currentModel === null)
     ) {
@@ -2943,17 +2950,16 @@ async function executeReconcile(
     }
     return scanOutput.records;
   })();
-  const normalizedSteps = records.every(
-    ({ currentModel }) => currentModel === null,
-  )
-    ? ingestOutput.runs
-        .filter(({ steps }) => steps.length === records.length)
-        .flatMap(({ traceId, steps }) =>
+  const normalizedSteps =
+    !keyed && records.every(({ currentModel }) => currentModel === null)
+      ? ingestOutput.runs
+          .filter(({ steps }) => steps.length === records.length)
+          .flatMap(({ traceId, steps }) =>
+            steps.map((step) => ({ ...step, traceId })),
+          )
+      : ingestOutput.runs.flatMap(({ traceId, steps }) =>
           steps.map((step) => ({ ...step, traceId })),
-        )
-    : ingestOutput.runs.flatMap(({ traceId, steps }) =>
-        steps.map((step) => ({ ...step, traceId })),
-      );
+        );
   const result = reconcile(normalizedSteps, records);
   const reconciledRecords = result.callSites.map(
     ({ stepRecord }) => stepRecord,
