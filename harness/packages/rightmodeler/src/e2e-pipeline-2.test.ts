@@ -1,3 +1,5 @@
+import "./test-utils/hermetic-home.js";
+
 import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 

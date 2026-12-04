@@ -6418,7 +6418,7 @@ var require_compile = __commonJS({
       const schOrFunc = root.refs[ref];
       if (schOrFunc)
         return schOrFunc;
-      let _sch = resolve15.call(this, root, ref);
+      let _sch = resolve16.call(this, root, ref);
       if (_sch === void 0) {
         const schema = (_a3 = root.localRefs) === null || _a3 === void 0 ? void 0 : _a3[ref];
         const { schemaId } = this.opts;
@@ -6445,7 +6445,7 @@ var require_compile = __commonJS({
     function sameSchemaEnv(s1, s2) {
       return s1.schema === s2.schema && s1.root === s2.root && s1.baseId === s2.baseId;
     }
-    function resolve15(root, ref) {
+    function resolve16(root, ref) {
       let sch;
       while (typeof (sch = this.refs[ref]) == "string")
         ref = sch;
@@ -7076,7 +7076,7 @@ var require_fast_uri = __commonJS({
       }
       return uri;
     }
-    function resolve15(baseURI, relativeURI, options) {
+    function resolve16(baseURI, relativeURI, options) {
       const schemelessOptions = options ? Object.assign({ scheme: "null" }, options) : { scheme: "null" };
       const resolved = resolveComponent(parse3(baseURI, schemelessOptions), parse3(relativeURI, schemelessOptions), schemelessOptions, true);
       schemelessOptions.skipEscape = true;
@@ -7340,7 +7340,7 @@ var require_fast_uri = __commonJS({
     var fastUri = {
       SCHEMES,
       normalize,
-      resolve: resolve15,
+      resolve: resolve16,
       resolveComponent,
       equal,
       serialize,
@@ -10591,7 +10591,7 @@ var require__ = __commonJS({
 import { spawn as spawn2 } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { homedir as homedir3 } from "node:os";
-import { basename as basename6, join as join21, resolve as resolve14 } from "node:path";
+import { basename as basename6, join as join22, resolve as resolve15 } from "node:path";
 import { Writable } from "node:stream";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
@@ -26030,7 +26030,7 @@ async function reserveWhenFree(budget, input, inFlight) {
         if (refunds.length > 0) {
           await Promise.race(refunds);
         } else {
-          await new Promise((resolve15) => setTimeout(resolve15, retryMs));
+          await new Promise((resolve16) => setTimeout(resolve16, retryMs));
           retryMs = Math.min(retryMs * 2, RESERVATION_RETRY_CAP_MS);
         }
         continue;
@@ -26456,10 +26456,10 @@ var AdaptiveLimiter = class {
       this.active += 1;
       return Promise.resolve(this.sequence++);
     }
-    return new Promise((resolve15) => {
+    return new Promise((resolve16) => {
       this.waiters.push(() => {
         this.active += 1;
-        resolve15(this.sequence++);
+        resolve16(this.sequence++);
       });
     });
   }
@@ -26547,7 +26547,7 @@ function retryDelay(response, attempt) {
   return backoffDelay(attempt);
 }
 function sleep(milliseconds) {
-  return new Promise((resolve15) => setTimeout(resolve15, milliseconds));
+  return new Promise((resolve16) => setTimeout(resolve16, milliseconds));
 }
 function isRetryable(status) {
   return status === 408 || status === 409 || status === 429 || status >= 500;
@@ -27166,7 +27166,7 @@ function runner(command, env, installRemedy) {
   return async (args, options) => {
     const cwd = options.cwd ?? await mkdtemp(join3(tmpdir(), "rightmodeler-plan-"));
     try {
-      return await new Promise((resolve15, reject) => {
+      return await new Promise((resolve16, reject) => {
         let child;
         try {
           const launch = resolveCommand(command, env);
@@ -27244,7 +27244,7 @@ function runner(command, env, installRemedy) {
             reject(new ProviderRequestError(`${command} printed more than 32 MiB`));
             return;
           }
-          resolve15({
+          resolve16({
             code,
             stdout,
             stderr: stderr.slice(0, 500),
@@ -29780,7 +29780,7 @@ function createDockerExecutor(options) {
           return;
         if (attempt === 3)
           break;
-        await new Promise((resolve15) => setTimeout(resolve15, 1e3));
+        await new Promise((resolve16) => setTimeout(resolve16, 1e3));
       }
     }
     await runDocker(["rm", "--force", handle]).catch(() => void 0);
@@ -30602,8 +30602,8 @@ async function replayModeA(input) {
             throw retirement.reason;
           }
           let resolveRefund = () => void 0;
-          const refundComplete = new Promise((resolve15) => {
-            resolveRefund = resolve15;
+          const refundComplete = new Promise((resolve16) => {
+            resolveRefund = resolve16;
           });
           activeRefunds.add(refundComplete);
           try {
@@ -30861,8 +30861,8 @@ async function replayModeA(input) {
       throw error51;
     }
     let resolveRefund = () => void 0;
-    const refundComplete = new Promise((resolve15) => {
-      resolveRefund = resolve15;
+    const refundComplete = new Promise((resolve16) => {
+      resolveRefund = resolve16;
     });
     activeRefunds.add(refundComplete);
     let heartbeatFailure;
@@ -31059,8 +31059,8 @@ function redactCredential(body, credential) {
   return Buffer.from(body.toString("utf8").split(credential).join("[REDACTED]"), "utf8");
 }
 function close(server) {
-  return new Promise((resolve15, reject) => {
-    server.close((error51) => error51 === void 0 ? resolve15() : reject(error51));
+  return new Promise((resolve16, reject) => {
+    server.close((error51) => error51 === void 0 ? resolve16() : reject(error51));
   });
 }
 function defaultEgressHost(platform) {
@@ -31131,9 +31131,9 @@ async function startEgressListener(options) {
     incoming.pipe(upstream);
   });
   const hostname5 = options.hostname ?? defaultEgressHost(process.platform);
-  await new Promise((resolve15, reject) => {
+  await new Promise((resolve16, reject) => {
     server.once("error", reject);
-    server.listen(options.port ?? 0, hostname5, resolve15);
+    server.listen(options.port ?? 0, hostname5, resolve16);
   });
   const address = server.address();
   return {
@@ -31309,11 +31309,11 @@ function stepPricing(steps, policy, catalog) {
   return reachable;
 }
 function createWaiter() {
-  let resolve15 = () => void 0;
+  let resolve16 = () => void 0;
   const promise2 = new Promise((done) => {
-    resolve15 = done;
+    resolve16 = done;
   });
-  return { promise: promise2, resolve: resolve15 };
+  return { promise: promise2, resolve: resolve16 };
 }
 async function reserveCase(input, activeRefunds, worstCaseUsd) {
   for (; ; ) {
@@ -31421,7 +31421,7 @@ async function waitForExit(executor, handle, timeoutMs) {
     if (Date.now() >= deadline) {
       throw new Error(`Container ${handle} did not exit within ${timeoutMs + EXIT_GRACE_MS} ms`);
     }
-    await new Promise((resolve15) => setTimeout(resolve15, EXIT_POLL_INTERVAL_MS));
+    await new Promise((resolve16) => setTimeout(resolve16, EXIT_POLL_INTERVAL_MS));
   }
 }
 function textFiles(collected) {
@@ -32466,8 +32466,8 @@ async function assessExecution(input, recordedCase, execution, key, existing) {
           pricing: input.modeB.judge.pricing
         }, judgeRefunds);
         let resolveRefund = () => void 0;
-        const refundComplete = new Promise((resolve15) => {
-          resolveRefund = resolve15;
+        const refundComplete = new Promise((resolve16) => {
+          resolveRefund = resolve16;
         });
         judgeRefunds.add(refundComplete);
         try {
@@ -38628,7 +38628,7 @@ function transientDelay(attempt) {
   return Math.random() * Math.min(maxRetryDelayMs, transientBaseDelayMs * 2 ** (attempt - 1));
 }
 function sleep2(milliseconds) {
-  return new Promise((resolve15) => setTimeout(resolve15, milliseconds));
+  return new Promise((resolve16) => setTimeout(resolve16, milliseconds));
 }
 function parseJson(text, label2) {
   try {
@@ -40779,7 +40779,7 @@ function formatterCommand(repoDir, formatter) {
   return null;
 }
 function runFormatter(command, filePath, cwd, input) {
-  return new Promise((resolve15, reject) => {
+  return new Promise((resolve16, reject) => {
     const launch = resolveCommand(command.executable);
     const child = execFile4(
       launch.file,
@@ -40787,7 +40787,7 @@ function runFormatter(command, filePath, cwd, input) {
       { cwd, encoding: "utf8" },
       (error51, stdout) => {
         if (error51 !== null) reject(error51);
-        else resolve15(command.stdin ? stdout : null);
+        else resolve16(command.stdin ? stdout : null);
       }
     );
     if (command.stdin) child.stdin?.end(input);
@@ -43085,7 +43085,7 @@ async function pollEvaluator(evaluator, providerRunId) {
     const remaining = EVALUATOR_POLL_BUDGET_MS - (Date.now() - startedAt);
     if (remaining <= 0) return "polling_exhausted";
     await new Promise(
-      (resolve15) => setTimeout(resolve15, Math.min(delay, remaining))
+      (resolve16) => setTimeout(resolve16, Math.min(delay, remaining))
     );
     delay = Math.min(delay * 2, maxPollDelayMs);
   }
@@ -46642,8 +46642,8 @@ async function planStages(context2, options) {
   for (const stage of stages) {
     const checkpoint = state.stages[stage];
     const digestValue = upstreamCurrent ? await inputDigest(stage, context2, state) : void 0;
-    const exists2 = checkpoint !== void 0 && await checkpointOutputExists(context2, stage, checkpoint);
-    const current = digestValue !== void 0 && checkpoint?.inputDigest === digestValue && exists2;
+    const exists3 = checkpoint !== void 0 && await checkpointOutputExists(context2, stage, checkpoint);
+    const current = digestValue !== void 0 && checkpoint?.inputDigest === digestValue && exists3;
     const stageState = current ? "complete" : checkpoint === void 0 ? "pending" : "stale";
     result2.push({ stage, state: stageState });
     upstreamCurrent = current;
@@ -52223,6 +52223,109 @@ function readDoc(name) {
   return readFileSync8(new URL(`${name}.md`, docsUrl), "utf8");
 }
 
+// src/skill-check.ts
+import { readFile as readFile14, realpath as realpath5, stat as stat6 } from "node:fs/promises";
+import { join as join21, resolve as resolve14 } from "node:path";
+var pythonEngineFiles = [
+  "pyproject.toml",
+  "requirements.txt",
+  "uv.lock",
+  "scripts/orchestrate.py",
+  "scripts/run_pipeline.py"
+];
+var reinstall = "npx skills add elm-os/rightmodeler --skill rightmodeler";
+var unquote2 = (value) => /^(["']).*\1$/u.test(value) ? value.slice(1, -1) : value;
+function readSkillFrontmatter(text) {
+  const lines = text.replace(/^﻿/u, "").split(/\r?\n/u);
+  if (lines[0]?.trim() !== "---") return {};
+  const result2 = {};
+  let inMetadata = false;
+  for (const line of lines.slice(1)) {
+    if (line.trim() === "---") break;
+    const indented = /^\s/u.test(line);
+    if (!indented) inMetadata = /^metadata:\s*$/u.test(line);
+    const name = /^name:\s*(.*?)\s*$/u.exec(line);
+    if (name) result2.name = unquote2(name[1]);
+    const version3 = inMetadata && /^\s+version:\s*(.*?)\s*$/u.exec(line);
+    if (version3) result2.version = unquote2(version3[1]);
+  }
+  return result2;
+}
+var majorMinor = (value) => {
+  const match = /^v?(\d+)\.(\d+)(?:\.\d+)?(?:[-+].*)?$/u.exec(value.trim());
+  return match ? [Number(match[1]), Number(match[2])] : void 0;
+};
+async function exists2(fs, path) {
+  try {
+    await fs.stat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function staleReason(fs, folder, cliVersion) {
+  let frontmatter;
+  try {
+    frontmatter = readSkillFrontmatter(
+      await fs.readFile(join21(folder, "SKILL.md"), "utf8")
+    );
+  } catch {
+    return void 0;
+  }
+  if (frontmatter.name !== "rightmodeler") return void 0;
+  for (const file2 of pythonEngineFiles) {
+    if (await exists2(fs, join21(folder, file2))) {
+      return `is the retired Python engine (it has ${file2}), which this CLI replaced`;
+    }
+  }
+  if (frontmatter.version === void 0) {
+    return `has no version marker, so it predates this CLI (${cliVersion})`;
+  }
+  const marker = majorMinor(frontmatter.version);
+  const cli = majorMinor(cliVersion);
+  if (!marker || !cli) return void 0;
+  const older = marker[0] < cli[0] || marker[0] === cli[0] && marker[1] < cli[1];
+  return older ? `is for rightmodeler ${frontmatter.version}, older than this CLI (${cliVersion})` : void 0;
+}
+async function warnStaleSkills(reporter, options, fs = { readFile: readFile14, stat: stat6, realpath: realpath5 }) {
+  try {
+    const repo = resolve14(options.repo);
+    const home = resolve14(options.homeDir);
+    const claude = options.env.CLAUDE_CONFIG_DIR || join21(home, ".claude");
+    const config2 = options.env.XDG_CONFIG_HOME || join21(home, ".config");
+    const slots = [
+      { path: join21(repo, ".agents", "skills"), global: false },
+      { path: join21(repo, ".claude", "skills"), global: false },
+      { path: join21(home, ".agents", "skills"), global: true },
+      { path: join21(resolve14(claude), "skills"), global: true },
+      { path: join21(resolve14(config2), "agents", "skills"), global: true }
+    ];
+    const folders = /* @__PURE__ */ new Map();
+    for (const slot of slots) {
+      const path = join21(slot.path, "rightmodeler");
+      let key;
+      try {
+        key = await fs.realpath(path);
+      } catch {
+        continue;
+      }
+      const seen = folders.get(key);
+      if (seen) seen.global ||= slot.global;
+      else folders.set(key, { path, global: slot.global });
+    }
+    for (const { path, global } of folders.values()) {
+      const reason = await staleReason(fs, path, options.cliVersion);
+      if (reason === void 0) continue;
+      const command = global ? `Reinstall it: ${reinstall} --global` : `Reinstall it from ${repo}: ${reinstall}`;
+      reporter.warning(
+        "skill_outdated",
+        `The rightmodeler skill at ${path} ${reason}. ${command}`
+      );
+    }
+  } catch {
+  }
+}
+
 // src/cli.ts
 var processRuntime = {
   stdin: process.stdin,
@@ -52247,7 +52350,7 @@ function createProgram(io = processIo, runtime = processRuntime) {
 `;
       throw new CommanderError(10, "rightmodeler.quotedPath", message2);
     }
-    return value === "~" || value.startsWith("~/") || value.startsWith("~\\") ? join21(runtime.homeDir, value.slice(2)) : value;
+    return value === "~" || value.startsWith("~/") || value.startsWith("~\\") ? join22(runtime.homeDir, value.slice(2)) : value;
   };
   const program2 = new Command().name("rightmodeler").description(
     "Validate swaps to cheaper or newer models on your own traces."
@@ -52268,6 +52371,12 @@ function createProgram(io = processIo, runtime = processRuntime) {
     command.action(async () => {
       const global = command.optsWithGlobals();
       const reporter = new Reporter(global.output, io);
+      await warnStaleSkills(reporter, {
+        repo: resolve15(global.repo),
+        homeDir: runtime.homeDir,
+        env: runtime.env,
+        cliVersion: version2
+      });
       try {
         code = await action2(reporter, global);
       } catch (error51) {
@@ -52586,7 +52695,7 @@ function createProgram(io = processIo, runtime = processRuntime) {
         tokenEnv: local.githubTokenEnv
       }),
       owner: local.owner,
-      githubRepo: local.githubRepo ?? basename6(resolve14(global.repo)),
+      githubRepo: local.githubRepo ?? basename6(resolve15(global.repo)),
       prNumber,
       warning: (code2, message2) => reporter.warning(code2, message2)
     });
@@ -52952,7 +53061,7 @@ async function guidedPipelineOptions(global, local, reporter, runtime) {
   });
   const traces = local.yes ? candidates[0]?.path : interactive ? await promptForTracePath({
     candidates,
-    repo: resolve14(global.repo),
+    repo: resolve15(global.repo),
     homeDir: runtime.homeDir,
     now: runtime.now(),
     input: runtime.stdin,
@@ -53263,7 +53372,7 @@ function pipelineArgv(options) {
     appendCliOption(
       args,
       flag,
-      kind === "path" || kind === "reference" && !/^https?:\/\//iu.test(value) ? resolve14(value) : kind === "command" ? detachedCommand(value) : value
+      kind === "path" || kind === "reference" && !/^https?:\/\//iu.test(value) ? resolve15(value) : kind === "command" ? detachedCommand(value) : value
     );
   }
   return args;
@@ -53272,18 +53381,18 @@ async function startDetachedReplay(global, local, runId) {
   const args = [
     fileURLToPath2(import.meta.url),
     "--repo",
-    resolve14(global.repo),
+    resolve15(global.repo),
     "--output",
     "json"
   ];
   if (global.store !== void 0) {
-    args.push("--store", resolve14(global.store));
+    args.push("--store", resolve15(global.store));
   }
   args.push("replay", ...pipelineArgv(local));
   appendCliOption(args, "--internal-run-id", runId);
   await new Promise((resolveSpawn, rejectSpawn) => {
     const child = spawn2(process.execPath, args, {
-      cwd: resolve14(global.repo),
+      cwd: resolve15(global.repo),
       detached: true,
       env: process.env,
       stdio: "ignore"
@@ -53297,7 +53406,7 @@ async function startDetachedReplay(global, local, runId) {
 }
 function detachedCommand(value) {
   if (value === void 0) return void 0;
-  return value.startsWith("./") || value.startsWith("../") || value.includes("/") || value.includes("\\") ? resolve14(value) : value;
+  return value.startsWith("./") || value.startsWith("../") || value.includes("/") || value.includes("\\") ? resolve15(value) : value;
 }
 function appendCliOption(args, flag, value) {
   if (value !== void 0) args.push(flag, value);

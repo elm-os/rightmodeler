@@ -1,3 +1,5 @@
+import "./test-utils/hermetic-home.js";
+
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";

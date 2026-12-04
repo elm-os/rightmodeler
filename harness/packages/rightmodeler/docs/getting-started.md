@@ -249,6 +249,10 @@ To open the draft pull request and keep it reconciled, read the [GitHub guide](g
 
 Run `rightmodeler docs <name>` to print any of these documents from the installed package.
 
+## Keep the skill current
+
+When you drive rightmodeler from a coding agent, every command checks the installed copies of the skill first. A copy that is older than the CLI, has no version marker, or is left from the retired Python engine gives a `skill_outdated` warning that names its folder and the command that reinstalls it: `npx skills add elm-os/rightmodeler --skill rightmodeler` from the repository for a copy in the repository, and the same command with `--global` for a copy in your home folder. The warning does not change the exit code. A reinstall for one agent does not touch the folder of another agent, so delete a leftover copy you no longer use, for example `.claude/skills/rightmodeler` after you reinstalled for `.agents`.
+
 ## Windows
 
 rightmodeler runs natively on Windows 10 and 11, without WSL, from Windows

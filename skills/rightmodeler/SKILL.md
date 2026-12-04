@@ -1,6 +1,8 @@
 ---
 name: rightmodeler
 license: MIT
+metadata:
+  version: "0.6.5"
 description: >-
   Validate swaps to cheaper or newer models on recorded traces before they reach
   production. Drive the installed rightmodeler TypeScript CLI through its resumable
@@ -96,6 +98,8 @@ summarize whether this is a new or resumed run and restate the agreed scope.
 
 ## 3. Locate the CLI
 
+This runbook is for rightmodeler 0.6.5.
+
 Prefer an already installed bin. Then prefer the dependency-local bundled bin.
 Fall back to the published package through `npx`:
 
@@ -108,6 +112,7 @@ else
   RIGHTMODELER=(npx --yes rightmodeler)
 fi
 
+"${RIGHTMODELER[@]}" --version
 "${RIGHTMODELER[@]}" --help
 "${RIGHTMODELER[@]}" init --help
 "${RIGHTMODELER[@]}" docs
@@ -118,6 +123,17 @@ fi
 
 Both help commands must exit 0. If either exits 10 or greater, stop and report the
 installation or command-line failure. There is no fallback engine.
+
+Compare the version the CLI prints with the version this runbook is for:
+
+- Same version: continue.
+- The CLI is older: tell the user, and offer to run this version with
+  `npx --yes rightmodeler@0.6.5` in place of the installed CLI. Until they agree, follow the
+  installed CLI's help and shipped docs.
+- The CLI is newer: this copy of the skill is out of date, and the CLI says so with a
+  `skill_outdated` warning. Relay the warning and its reinstall command to the user, reinstall
+  only when the user says yes, and continue with the shipped docs.
+
 The shipped docs describe the version actually installed and take precedence over
 this runbook if versions differ. If `init --help` does not list `--route`, the installed
 CLI predates plan routes; use an API route. If it does not list `--candidate`, the installed
@@ -378,7 +394,8 @@ relay the report's `## Model routes` section, and say that spend on a plan route
 list-price equivalent drawn from the plan's allowance, not a bill. Report every `warning`
 event with its `code` and `message`; on a plan route these include `plan_route_key_withheld`,
 `plan_usage_warning`, `codex_global_instructions`, `judge_vendor_candidates_dropped`, and
-`plan_route_cases_left_out`. Candidate selection can add `release_window_skipped`,
+`plan_route_cases_left_out`. Any command can add `skill_outdated` when an installed copy of
+this skill is older than the CLI. Candidate selection can add `release_window_skipped`,
 `shortlist_no_recent_candidates`, and `shortlist_candidate_left_out`.
 
 Treat family verdicts as the decision unit. Do not promote a single successful case
