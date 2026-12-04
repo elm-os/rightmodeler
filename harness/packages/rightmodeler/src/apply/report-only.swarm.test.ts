@@ -101,7 +101,7 @@ function buildRun(seed: number): Run {
     top: chance(0.5),
     tiers: chance(0.5),
     vendors: chance(0.5),
-    unresolved: chance(0.4),
+    unresolved: chance(0.7),
     preferences: chance(0.5),
   };
   const vendors = features.vendors ? ["acme", "zeta", "nova"] : ["acme"];
@@ -150,7 +150,7 @@ function buildRun(seed: number): Run {
         familyId: `family-${familyIndex}`,
         steps,
         recorded: steps.map(() =>
-          features.unresolved && chance(0.5)
+          features.unresolved && chance(0.6)
             ? pick(["omitted", "null"] as const)
             : "catalog",
         ),
