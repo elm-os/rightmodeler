@@ -473,6 +473,60 @@ export async function writeToolCallTraces(
   return path;
 }
 
+const divergentIndices = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45];
+export const divergentAnswers = divergentIndices.length;
+
+// Marks ten accepted answers so the stubs' gate judges answer divergent on
+// those cases. The first one starts like the stubs' own replies, so their
+// preference judges have no preference on that case.
+export async function markDivergentAnswers(
+  root: string,
+  traces: string,
+): Promise<string> {
+  const spans = JSON.parse(await readFile(traces, "utf8")) as Array<{
+    attributes: Record<string, unknown>;
+  }>;
+  for (const index of divergentIndices) {
+    const [message] = spans[index]!.attributes[
+      "gen_ai.output.messages"
+    ] as Array<{ parts: Array<{ content: string }> }>;
+    message!.parts[0]!.content =
+      index === divergentIndices[0]
+        ? "Deterministic reply STUB_JUDGE_DIVERGENT"
+        : `${message!.parts[0]!.content} STUB_JUDGE_DIVERGENT`;
+  }
+  const path = join(root, "divergent-otel.json");
+  await writeFile(path, JSON.stringify(spans));
+  return path;
+}
+
+// The preference counts the stubs give per corpus half, read from the cases
+// the replay plan holds, so they do not depend on how the corpus was split.
+export async function divergentCounts(storeRoot: string) {
+  const { cases } = (await readStageArtifact(storeRoot, "shortlist")) as {
+    cases: Array<{ corpusSplit: string; referenceOutput: unknown }>;
+  };
+  const half = (split: string) => {
+    const differing = cases
+      .filter(({ corpusSplit }) => corpusSplit === split)
+      .map(({ referenceOutput }) => JSON.stringify(referenceOutput))
+      .filter((text) => text.includes("STUB_JUDGE_DIVERGENT"));
+    const noPreference = differing.filter((text) =>
+      text.includes('"Deterministic reply STUB_JUDGE_DIVERGENT"'),
+    ).length;
+    return {
+      asked: differing.length,
+      candidate: differing.length - noPreference,
+      noPreference,
+    };
+  };
+  const counts = { shortlist: half("shortlist"), holdout: half("holdout") };
+  expect(counts.shortlist.asked + counts.holdout.asked).toBe(divergentAnswers);
+  expect(counts.shortlist.asked).toBeGreaterThan(0);
+  expect(counts.holdout.asked).toBeGreaterThan(0);
+  return counts;
+}
+
 export function warningMessages(stderr: string, code: string): string[] {
   return stderr
     .split("\n")
