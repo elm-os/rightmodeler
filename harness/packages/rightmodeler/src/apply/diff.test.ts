@@ -354,6 +354,84 @@ describe("buildSwapDiff", () => {
     });
   }
 
+  for (const [label, call] of [
+    ["simple type arguments", 'streamText<T>({ model: "acme/x" })'],
+    [
+      "type arguments with parentheses and arrows",
+      'streamText<(input: string) => Promise<T>, Array<"a" | "b">>({ model: "acme/x" })',
+    ],
+  ] as const) {
+    it(`edits a generic call with ${label}`, async () => {
+      const root = await copyFixture();
+      const path = "src/generic.ts";
+      await writeFile(
+        join(root, path),
+        [
+          'import { streamText } from "ai";',
+          "export function chat<T>() {",
+          `  return ${call};`,
+          "}",
+          "",
+        ].join("\n"),
+      );
+      const stepRecords = scan(root, createMatcherRegistry(), "project").filter(
+        ({ callSite }) => callSite.path === path,
+      );
+      expect(stepRecords).toHaveLength(1);
+
+      const file = successful(
+        buildSwapDiff({
+          repoDir: root,
+          projectId: "project",
+          swaps: [
+            {
+              stepRecord: stepRecords[0]!,
+              fromModel: "acme/x",
+              toModel: "acme/y",
+            },
+          ],
+        })[0],
+      );
+      expect(file.after).toBe(file.before.replace('"acme/x"', '"acme/y"'));
+    });
+  }
+
+  it("refuses a generic call and its plain twin with no functionId and edits neither", async () => {
+    const root = await copyFixture();
+    const path = "src/generic-twins.ts";
+    const source = [
+      'import { generateText } from "ai";',
+      "export async function retry<T>(prompt: string) {",
+      "  try {",
+      '    return await generateText({ model: "acme/large-1", prompt });',
+      "  } catch {",
+      '    return generateText<T>({ model: "acme/large-1", prompt });',
+      "  }",
+      "}",
+      "",
+    ].join("\n");
+    await writeFile(join(root, path), source);
+    const stepRecords = scan(root, createMatcherRegistry(), "project").filter(
+      ({ callSite }) => callSite.path === path,
+    );
+    expect(stepRecords.map(({ callSite }) => callSite.line)).toEqual([4]);
+
+    expect(
+      buildSwapDiff({
+        repoDir: root,
+        projectId: "project",
+        swaps: [
+          {
+            stepRecord: stepRecords[0]!,
+            fromModel: "acme/large-1",
+            toModel: "acme/small-1",
+          },
+        ],
+      }),
+    ).toEqual([{ path, reason: "stale_location" }]);
+    expect(await readFile(join(root, path), "utf8")).toBe(source);
+  });
+
   it("supports a quoted model key", async () => {
     const root = await copyFixture();
     const path = join(root, "src/quoted-key.ts");

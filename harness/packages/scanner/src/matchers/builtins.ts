@@ -51,8 +51,9 @@ function aiSdkCallMatcher(options: {
       filePatterns: javascriptFiles,
       examples: [options.example],
       pattern: new RegExp(
-        `(?<!\\bfunction\\s{1,20})\\b(?<callee>${options.callee})\\s*\\(`,
+        `(?<!\\bfunction\\s{1,20})\\b(?<callee>${options.callee})\\s*(?=[(<])`,
       ),
+      typeArguments: true,
       fileAnchor: aiSdkFileAnchor(options.callee),
       refine: aiSdkCallDetails,
       label: options.label,

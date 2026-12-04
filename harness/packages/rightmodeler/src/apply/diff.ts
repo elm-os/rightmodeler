@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import type { StepRecord } from "@rightmodeler/core";
 import {
+  callOpenParen,
   createMatcherRegistry,
   identifyCandidates,
   type CandidateMatch,
@@ -81,10 +82,8 @@ function lineText(content: string, line: number): string {
     .replace(/\r$/, "");
 }
 
-function callEnd(content: string, start: number): number {
+function callEnd(content: string, open: number): number {
   const searchable = scanSource(content).mask;
-  const open = searchable.indexOf("(", start);
-  if (open === -1) return -1;
   let depth = 0;
   for (let index = open; index < searchable.length; index += 1) {
     const character = searchable[index]!;
@@ -360,15 +359,20 @@ function locateReplacement(
       content.slice(start, lineEnd === -1 ? content.length : lineEnd),
     ).mask;
     const calleePattern = new RegExp(
-      `\\b${escapeRegExp(candidate.normalizedCallShape.callee)}\\s*\\(`,
+      `\\b${escapeRegExp(candidate.normalizedCallShape.callee)}\\s*[(<]`,
       "g",
     );
     const callStarts = [...maskedLine.matchAll(calleePattern)];
     if (callStarts.length !== 1) return null;
     const calleeStart = start + callStarts[0]!.index;
-    const end = calleeStart === -1 ? -1 : callEnd(content, calleeStart);
-    if (calleeStart === -1 || end === -1) return null;
-    const callSpans = topLevelModelSpans(content, calleeStart, end);
+    // The opening parenthesis comes after any type arguments.
+    const open = callOpenParen(
+      scanSource(content).mask,
+      calleeStart + candidate.normalizedCallShape.callee.length,
+    );
+    const end = open === undefined ? -1 : callEnd(content, open);
+    if (open === undefined || end === -1) return null;
+    const callSpans = topLevelModelSpans(content, open, end);
     if (callSpans === null) return null;
     spans = callSpans;
     callOffset = calleeStart;

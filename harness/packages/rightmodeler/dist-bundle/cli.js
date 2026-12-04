@@ -33082,6 +33082,48 @@ function extractCallText(content, position) {
   }
   return content.slice(position, position + 240);
 }
+var closers = {
+  ")": "(",
+  "]": "[",
+  "}": "{",
+  ">": "<"
+};
+function callOpenParen(masked, from) {
+  const skip = (index) => {
+    while (/\s/.test(masked[index] ?? ""))
+      index += 1;
+    return index;
+  };
+  const start = skip(from);
+  if (masked[start] === "(")
+    return start;
+  if (masked[start] !== "<")
+    return void 0;
+  const stack = [];
+  let brackets = 0;
+  for (let index = start; index < masked.length; index += 1) {
+    if (index - start >= 4096)
+      return void 0;
+    const character = masked[index];
+    if ("<([{".includes(character)) {
+      stack.push(character);
+      if (character !== "<")
+        brackets += 1;
+    } else if (")]}".includes(character) || character === ">" && masked[index - 1] !== "=") {
+      if (stack.pop() !== closers[character])
+        return void 0;
+      if (character !== ">")
+        brackets -= 1;
+      else if (stack.length === 0) {
+        const open2 = skip(index + 1);
+        return masked[open2] === "(" ? open2 : void 0;
+      }
+    } else if (character === ";" && brackets === 0) {
+      return void 0;
+    }
+  }
+  return void 0;
+}
 function splitTopLevel(value) {
   const parts = [];
   let start = 0;
@@ -33205,8 +33247,17 @@ function createCallMatcher(options) {
       const matches = [];
       for (const match of searchable.matchAll(pattern)) {
         const position = match.index;
-        const matchedText = extractCallText(content, position);
         const callee = match.groups?.callee ?? match[0].replace(/\s*\($/, "");
+        let matchedText = extractCallText(content, position);
+        let generic = false;
+        if (options.typeArguments === true) {
+          const open2 = callOpenParen(searchable, position + match[0].length);
+          if (open2 === void 0)
+            continue;
+          generic = searchable[position + match[0].length] === "<";
+          if (generic)
+            matchedText = callee + extractCallText(content, open2);
+        }
         const candidate = candidateFromText({
           slug: options.slug,
           label: options.label,
@@ -33217,7 +33268,8 @@ function createCallMatcher(options) {
           needsStructuredOutput: options.needsStructuredOutput,
           needsTools: options.needsTools
         });
-        matches.push(options.refine?.(candidate, matchedText) ?? candidate);
+        const refined = options.refine?.(candidate, matchedText) ?? candidate;
+        matches.push(generic ? { ...refined, extension: true } : refined);
       }
       return matches;
     }
@@ -34088,7 +34140,8 @@ function aiSdkCallMatcher(options) {
       noiseTier: "precise",
       filePatterns: javascriptFiles2,
       examples: [options.example],
-      pattern: new RegExp(`(?<!\\bfunction\\s{1,20})\\b(?<callee>${options.callee})\\s*\\(`),
+      pattern: new RegExp(`(?<!\\bfunction\\s{1,20})\\b(?<callee>${options.callee})\\s*(?=[(<])`),
+      typeArguments: true,
       fileAnchor: aiSdkFileAnchor(options.callee),
       refine: aiSdkCallDetails,
       label: options.label,
@@ -39983,10 +40036,8 @@ function lineText(content, line) {
   const end = content.indexOf("\n", start);
   return content.slice(start, end === -1 ? content.length : end).replace(/\r$/, "");
 }
-function callEnd(content, start) {
+function callEnd(content, open2) {
   const searchable = scanSource(content).mask;
-  const open2 = searchable.indexOf("(", start);
-  if (open2 === -1) return -1;
   let depth = 0;
   for (let index = open2; index < searchable.length; index += 1) {
     const character = searchable[index];
@@ -40202,15 +40253,19 @@ function locateReplacement(content, candidate, request) {
       content.slice(start, lineEnd === -1 ? content.length : lineEnd)
     ).mask;
     const calleePattern = new RegExp(
-      `\\b${escapeRegExp(candidate.normalizedCallShape.callee)}\\s*\\(`,
+      `\\b${escapeRegExp(candidate.normalizedCallShape.callee)}\\s*[(<]`,
       "g"
     );
     const callStarts = [...maskedLine.matchAll(calleePattern)];
     if (callStarts.length !== 1) return null;
     const calleeStart = start + callStarts[0].index;
-    const end = calleeStart === -1 ? -1 : callEnd(content, calleeStart);
-    if (calleeStart === -1 || end === -1) return null;
-    const callSpans = topLevelModelSpans(content, calleeStart, end);
+    const open2 = callOpenParen(
+      scanSource(content).mask,
+      calleeStart + candidate.normalizedCallShape.callee.length
+    );
+    const end = open2 === void 0 ? -1 : callEnd(content, open2);
+    if (open2 === void 0 || end === -1) return null;
+    const callSpans = topLevelModelSpans(content, open2, end);
     if (callSpans === null) return null;
     spans = callSpans;
     callOffset = calleeStart;

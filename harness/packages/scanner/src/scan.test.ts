@@ -425,6 +425,50 @@ describe("scan", () => {
     ).toEqual([["src/a.ts", 10, [12]]]);
   });
 
+  it("finds a call with explicit type arguments under the stepId of the same call without them", async () => {
+    const root = await mkdtemp(join(tmpdir(), "rightmodeler-scanner-generic-"));
+    temporaryDirectories.push(root);
+    await mkdir(join(root, "src"));
+    const route = (typeArguments: string) =>
+      [
+        'import { streamText, tool } from "ai";',
+        "type TOOLS = typeof tools;",
+        "export async function POST(request: Request) {",
+        `  const result = streamText${typeArguments}({`,
+        '    model: "acme/large-1",',
+        "    system,",
+        "    messages,",
+        "    tools,",
+        '    telemetry: { functionId: "chat-agent" },',
+        "  });",
+        "  return result.toUIMessageStreamResponse();",
+        "}",
+      ].join("\n");
+    await writeFile(join(root, "src/generic.ts"), route("<TOOLS, never>"));
+    await writeFile(join(root, "src/plain.ts"), route(""));
+
+    const { records } = scanRepository(root, createMatcherRegistry(), "p");
+    expect(records.map(({ callSite }) => callSite.path)).toEqual([
+      "src/generic.ts",
+      "src/plain.ts",
+    ]);
+    const [generic, plain] = records;
+    expect(generic).toMatchObject({
+      callSite: { line: 4, matcherSlug: "js-ai-sdk-stream-text" },
+      currentModel: "acme/large-1",
+      traceKey: "chat-agent",
+      capabilityRequirements: ["tools"],
+    });
+    // Identity hashes the path, so compare it with the path held fixed.
+    await writeFile(join(root, "src/plain.ts"), route("<TOOLS, never>"));
+    const regeneric = scanRepository(
+      root,
+      createMatcherRegistry(),
+      "p",
+    ).records.find(({ callSite }) => callSite.path === "src/plain.ts")!;
+    expect(regeneric.stepId).toBe(plain!.stepId);
+  });
+
   it("reports a collapsed group only for a matcher that reads a functionId", async () => {
     const root = await mkdtemp(join(tmpdir(), "rightmodeler-scanner-advise-"));
     temporaryDirectories.push(root);

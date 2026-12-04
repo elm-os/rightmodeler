@@ -11,6 +11,9 @@ interface CallMatcherOptions {
   label: string;
   needsStructuredOutput?: boolean;
   needsTools?: boolean;
+  // Accept explicit type arguments between the callee and `(`; the pattern ends in a
+  // lookahead for `(` or `<`.
+  typeArguments?: true;
   refine?: (candidate: CandidateMatch, callText: string) => CandidateMatch;
 }
 
@@ -127,6 +130,52 @@ export function extractCallText(content: string, position: number): string {
     }
   }
   return content.slice(position, position + 240);
+}
+
+const closers: Record<string, string> = {
+  ")": "(",
+  "]": "[",
+  "}": "{",
+  ">": "<",
+};
+
+// Finds the call's opening parenthesis after optional type arguments, on masked text so
+// string literal types are blank. Angles and brackets must nest; `=>` is not a closer.
+// Anything that does not balance as type arguments is not a call.
+export function callOpenParen(
+  masked: string,
+  from: number,
+): number | undefined {
+  const skip = (index: number): number => {
+    while (/\s/.test(masked[index] ?? "")) index += 1;
+    return index;
+  };
+  const start = skip(from);
+  if (masked[start] === "(") return start;
+  if (masked[start] !== "<") return undefined;
+  const stack: string[] = [];
+  let brackets = 0;
+  for (let index = start; index < masked.length; index += 1) {
+    if (index - start >= 4096) return undefined;
+    const character = masked[index]!;
+    if ("<([{".includes(character)) {
+      stack.push(character);
+      if (character !== "<") brackets += 1;
+    } else if (
+      ")]}".includes(character) ||
+      (character === ">" && masked[index - 1] !== "=")
+    ) {
+      if (stack.pop() !== closers[character]) return undefined;
+      if (character !== ">") brackets -= 1;
+      else if (stack.length === 0) {
+        const open = skip(index + 1);
+        return masked[open] === "(" ? open : undefined;
+      }
+    } else if (character === ";" && brackets === 0) {
+      return undefined;
+    }
+  }
+  return undefined;
 }
 
 function splitTopLevel(value: string): string[] {
@@ -269,8 +318,17 @@ export function createCallMatcher(options: CallMatcherOptions): Matcher {
       const matches: CandidateMatch[] = [];
       for (const match of searchable.matchAll(pattern)) {
         const position = match.index;
-        const matchedText = extractCallText(content, position);
         const callee = match.groups?.callee ?? match[0].replace(/\s*\($/, "");
+        let matchedText = extractCallText(content, position);
+        let generic = false;
+        if (options.typeArguments === true) {
+          const open = callOpenParen(searchable, position + match[0].length);
+          if (open === undefined) continue;
+          // Type arguments are left out of the call text, so adding or removing them
+          // never changes the call's shape or its stepId.
+          generic = searchable[position + match[0].length] === "<";
+          if (generic) matchedText = callee + extractCallText(content, open);
+        }
         const candidate = candidateFromText({
           slug: options.slug,
           label: options.label,
@@ -281,7 +339,8 @@ export function createCallMatcher(options: CallMatcherOptions): Matcher {
           needsStructuredOutput: options.needsStructuredOutput,
           needsTools: options.needsTools,
         });
-        matches.push(options.refine?.(candidate, matchedText) ?? candidate);
+        const refined = options.refine?.(candidate, matchedText) ?? candidate;
+        matches.push(generic ? { ...refined, extension: true } : refined);
       }
       return matches;
     },
