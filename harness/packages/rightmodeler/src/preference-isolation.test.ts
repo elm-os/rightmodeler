@@ -828,6 +828,10 @@ describe("judge preference report sections", () => {
       policy,
     );
     expect(families[0]!.decisionDisplay).toBe("inconclusive");
+    // The caption's candidate count is the one the lower bound used.
+    expect(families[0]!.selection).toMatchObject({
+      selectionAdjustedEstimate: { comparisons: 1 },
+    });
     const data = reportCandidates(
       families,
       plan(true),
@@ -964,6 +968,9 @@ describe("judge preference report sections", () => {
     const cell =
       "prefers candidate 1 of 1 (accepted 0, no preference 0, changed with order 0); too few decisive cases to indicate a preference; candidate answer longer in 1 of the 1";
     const display = families[0]!.decisionDisplay;
+    expect(families[0]!.selection).toMatchObject({
+      selectionAdjustedEstimate: { comparisons: 2 },
+    });
     expect(candidateSections(families, data!)).toEqual([
       "## Candidate screening (shortlist half)",
       "",
