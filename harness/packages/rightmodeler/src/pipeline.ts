@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import {
   assessmentSchema,
   blendedPrice,
+  costsMoreThanRecorded,
   callSiteInventoryKey,
   catalogFamily,
   canonicalJson,
@@ -128,7 +129,9 @@ import {
   type ReferenceCeiling,
 } from "./data/index.js";
 import {
+  applyListPrices,
   applySwaps as applyPreparedSwaps,
+  pricierThanRecorded,
   type ApplyCascadeStatus,
   type ApplyResult,
   type ApplyVerdict,
@@ -527,11 +530,20 @@ const familyOutcomeSchema = z.strictObject({
     "recommend",
     "recommend (gated)",
     "recommend (unconfirmed)",
+    "recommend (report only)",
     "reject",
     "abstain",
     "inconclusive",
   ]),
   effectiveRecommendation: z.boolean(),
+  reportOnly: z
+    .strictObject({
+      reason: z.literal("candidate_costs_more"),
+      candidateId: z.string().min(1),
+      candidateUsdPerMillion: z.number().nonnegative(),
+      recordedUsdPerMillion: z.number().nonnegative(),
+    })
+    .optional(),
   confirmation: z
     .strictObject({
       status: z.enum([
@@ -702,6 +714,7 @@ export interface PipelineResult {
   familyOutcomes?: FamilyOutcome[];
   reportPath?: string;
   recommendationExists: boolean;
+  reportOnlyExists: boolean;
 }
 
 export interface DetachedReplayClaim {
@@ -777,8 +790,17 @@ interface FamilyOutcome {
   selection: WinnerSelection;
   gates: GateResult[];
   decisionDisplay:
-    FamilyVerdict["decision"] | "recommend (gated)" | "recommend (unconfirmed)";
+    | FamilyVerdict["decision"]
+    | "recommend (gated)"
+    | "recommend (unconfirmed)"
+    | "recommend (report only)";
   effectiveRecommendation: boolean;
+  reportOnly?: {
+    reason: "candidate_costs_more";
+    candidateId: string;
+    candidateUsdPerMillion: number;
+    recordedUsdPerMillion: number;
+  };
   confirmation?: {
     status:
       "not_required" | "blocked" | "confirmed" | "isolated" | "inconclusive";
@@ -978,6 +1000,7 @@ export async function runPipeline(
       executedStages: [],
       verdicts,
       recommendationExists: false,
+      reportOnlyExists: false,
     };
   }
 
@@ -1071,6 +1094,8 @@ export async function runPipeline(
       decisionOutput?.families.some(
         ({ effectiveRecommendation }) => effectiveRecommendation,
       ) ?? false,
+    reportOnlyExists:
+      decisionOutput?.families.some(isReportOnlyRecommendation) ?? false,
   };
 }
 
@@ -1664,17 +1689,7 @@ async function recoverApprovedSwapSet(
       );
       for (const plan of plans) {
         for (const decision of [...aggregates, ...confirmations]) {
-          const selected = decision.families
-            .filter(
-              (family) =>
-                family.verdict.decision === "recommend" &&
-                family.gates.every(({ pass }) => pass) &&
-                (family.confirmation === undefined ||
-                  family.confirmation.status === "not_required" ||
-                  family.confirmation.status === "confirmed") &&
-                family.selection.status === "selected",
-            )
-            .sort((left, right) => compareText(left.familyId, right.familyId));
+          const selected = approvableFamilies(decision.families);
           if (
             canonicalJson(selected.map(({ familyId }) => familyId)) !==
             canonicalJson([...event.familyIds].sort(compareText))
@@ -1745,6 +1760,26 @@ function canonicalApprovedSwaps(
       compareText(left.fromModel, right.fromModel) ||
       compareText(left.toModel, right.toModel),
   );
+}
+
+// The families an apply could have opened. A report-only family never
+// reaches a pull request, so leaving it in would stop a mixed run from
+// matching its approval event.
+export function approvableFamilies<Family extends FamilyOutcome>(
+  families: readonly Family[],
+): Family[] {
+  return families
+    .filter(
+      (family) =>
+        family.verdict.decision === "recommend" &&
+        family.gates.every(({ pass }) => pass) &&
+        (family.confirmation === undefined ||
+          family.confirmation.status === "not_required" ||
+          family.confirmation.status === "confirmed") &&
+        family.selection.status === "selected" &&
+        family.reportOnly === undefined,
+    )
+    .sort((left, right) => compareText(left.familyId, right.familyId));
 }
 
 type SetupArtifactStage = keyof typeof setupArtifactSchemas;
@@ -1961,6 +1996,12 @@ async function prepareApply(context: PipelineContext): Promise<{
       throw new Error(`Missing blast radius for family ${family.familyId}`);
     }
     const measuredRoute = planRouteOfWinner(ledger, plan, family.verdict);
+    const pricing = familyListPricing(
+      plan,
+      replay.candidates,
+      family.familyId,
+      candidate ?? family.verdict.candidateId,
+    );
     return {
       verdict: family.verdict,
       releaseGates: family.gates,
@@ -1994,6 +2035,11 @@ async function prepareApply(context: PipelineContext): Promise<{
         winnerLatencyP50Ms: null,
       },
       ...(measuredRoute === undefined ? {} : { planRoute: measuredRoute }),
+      listPrices: applyListPrices(
+        pricing.candidateId,
+        pricing.candidate,
+        pricing.callSites,
+      ),
     };
   });
   return {
@@ -2485,7 +2531,7 @@ async function inputDigest(
     const aggregateOutput = await loadAggregateOutput(context);
     const needsConfirmation = aggregateOutput.families.some(
       (family) =>
-        family.effectiveRecommendation &&
+        clearedEveryGate(family) &&
         familyNeedsConfirmation(family.familyId, plan, reconciled.records),
     );
     extra.modeBConfig =
@@ -4451,26 +4497,120 @@ function buildFamilyOutcomes(
       continue;
     }
     const gates = evaluateGates([verdict], policy);
-    const effectiveRecommendation =
-      verdict.decision === "recommend" &&
-      selection.status === "selected" &&
-      gates.every(({ pass }) => pass);
-    const decisionDisplay =
-      verdict.decision === "recommend" && !effectiveRecommendation
-        ? "recommend (gated)"
-        : verdict.decision;
+    const reportOnly = reportOnlyFor(
+      familyListPricing(plan, candidates, familyId, verdict.candidateId),
+    );
     const outcome: FamilyOutcome = {
       familyId,
       verdict,
       referenceCeiling,
       selection,
       gates,
-      decisionDisplay,
-      effectiveRecommendation,
+      ...familyDecision(verdict, selection, gates, reportOnly),
+      ...(reportOnly === undefined ? {} : { reportOnly }),
     };
     families.push(outcome);
   }
   return families;
+}
+
+// Display precedence: abstain, then "recommend (unconfirmed)" (set by the
+// confirm stage), then "recommend (gated)", then "recommend (report only)".
+export function familyDecision(
+  verdict: FamilyVerdict,
+  selection: WinnerSelection,
+  gates: readonly GateResult[],
+  reportOnly: FamilyOutcome["reportOnly"],
+): Pick<FamilyOutcome, "decisionDisplay" | "effectiveRecommendation"> {
+  if (verdict.decision !== "recommend") {
+    return {
+      decisionDisplay: verdict.decision,
+      effectiveRecommendation: false,
+    };
+  }
+  if (selection.status !== "selected" || !gates.every(({ pass }) => pass)) {
+    return {
+      decisionDisplay: "recommend (gated)",
+      effectiveRecommendation: false,
+    };
+  }
+  return reportOnly === undefined
+    ? { decisionDisplay: "recommend", effectiveRecommendation: true }
+    : {
+        decisionDisplay: "recommend (report only)",
+        effectiveRecommendation: false,
+      };
+}
+
+export function isReportOnlyRecommendation(
+  family: Pick<FamilyOutcome, "decisionDisplay">,
+): boolean {
+  return family.decisionDisplay === "recommend (report only)";
+}
+
+// A report-only family cleared every gate as well; only its list price keeps
+// it from being an effective recommendation. Confirmation and the blocked
+// diagnosis treat it like one.
+export function clearedEveryGate(
+  family: Pick<FamilyOutcome, "decisionDisplay" | "effectiveRecommendation">,
+): boolean {
+  return family.effectiveRecommendation || isReportOnlyRecommendation(family);
+}
+
+// List prices of the family's candidate and of the model each call site
+// records, as the replay stage resolved them in the catalog.
+function familyListPricing(
+  plan: z.infer<typeof replayPlanSchema>,
+  candidates: z.infer<typeof replayOutputSchema>["candidates"],
+  familyId: string,
+  candidateId: string,
+): {
+  readonly candidateId: string;
+  readonly candidate: ModelPricing | null;
+  readonly callSites: readonly {
+    readonly stepId: string;
+    readonly recordedPricing: ModelPricing | null;
+  }[];
+} {
+  const steps = plan.steps.filter((step) => step.family === familyId);
+  const assignments = steps.flatMap(
+    ({ stepId }) =>
+      candidates.find((assignment) => assignment.stepId === stepId) ?? [],
+  );
+  return {
+    candidateId,
+    candidate:
+      assignments
+        .flatMap((assignment) => assignment.candidates)
+        .find(({ id }) => id === candidateId)?.pricing ?? null,
+    callSites: steps.map(({ stepId }) => ({
+      stepId,
+      recordedPricing:
+        assignments.find((assignment) => assignment.stepId === stepId)
+          ?.currentPricing ?? null,
+    })),
+  };
+}
+
+// Report only when the candidate costs more than the recorded model at any
+// call site. An unknown price never labels a family report only: a store
+// written before this rule existed holds only cheaper candidates.
+export function reportOnlyFor(
+  pricing: ReturnType<typeof familyListPricing>,
+): FamilyOutcome["reportOnly"] {
+  const pricier = pricing.callSites.filter(
+    ({ recordedPricing }) =>
+      costsMoreThanRecorded(pricing.candidate, recordedPricing) === true,
+  );
+  if (pricier.length === 0) return undefined;
+  const prices = pricierThanRecorded(
+    applyListPrices(pricing.candidateId, pricing.candidate, pricier),
+  )!;
+  return {
+    reason: "candidate_costs_more",
+    candidateId: pricing.candidateId,
+    ...prices,
+  };
 }
 
 function familyCandidates(
@@ -4664,7 +4804,7 @@ async function executeConfirm(
     initial.families
       .filter(
         (family) =>
-          family.effectiveRecommendation &&
+          clearedEveryGate(family) &&
           familyNeedsConfirmation(family.familyId, plan, reconciled.records),
       )
       .map(({ familyId }) => familyId),
@@ -6249,11 +6389,11 @@ interface ReportData {
   codeContext?: CodeContext;
 }
 
-function blockedFamilyDiagnosis(
+export function blockedFamilyDiagnosis(
   family: FamilyOutcome,
   aggregationFacts: readonly AggregationFact[],
 ): ReportData["blockedFamilies"][number] | undefined {
-  if (family.effectiveRecommendation || family.verdict.decision === "reject") {
+  if (clearedEveryGate(family) || family.verdict.decision === "reject") {
     return undefined;
   }
   const reason = family.verdict.abstainReason?.reason;

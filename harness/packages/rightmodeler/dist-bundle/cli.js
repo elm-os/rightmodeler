@@ -10604,6 +10604,13 @@ function blendedPrice(model) {
     return null;
   return (3 * model.pricing.input + model.pricing.output) / 4;
 }
+function costsMoreThanRecorded(candidatePricing, recordedPricing) {
+  const candidate = blendedPrice({ pricing: candidatePricing ?? null });
+  const recorded = blendedPrice({ pricing: recordedPricing ?? null });
+  if (candidate === null || recorded === null)
+    return void 0;
+  return candidate > recorded;
+}
 function withoutFastTiers(catalog) {
   const ids = new Set(catalog.map(({ id }) => id));
   return catalog.filter(({ id }) => !id.endsWith("-fast") || !ids.has(id.slice(0, -"-fast".length)));
@@ -40804,6 +40811,57 @@ var projectId = "project";
 var reviewerLimit = 5;
 var codeContextFindingsPerKind = 5;
 var githubBodyLimit = 65536;
+function applyListPrices(candidateId3, candidatePricing, callSites) {
+  return {
+    candidateId: candidateId3,
+    candidate: blendedPrice({ pricing: candidatePricing }),
+    callSites: callSites.map(({ stepId, recordedPricing }) => ({
+      stepId,
+      recorded: blendedPrice({ pricing: recordedPricing })
+    }))
+  };
+}
+function usdPerMillion(pricePerToken) {
+  return Number((pricePerToken * 1e6).toPrecision(12));
+}
+function pricierThanRecorded(prices) {
+  const candidate = prices.candidate;
+  if (candidate === null) return void 0;
+  const exceeded = prices.callSites.flatMap(
+    ({ recorded }) => recorded !== null && candidate > recorded ? [recorded] : []
+  );
+  if (exceeded.length === 0) return void 0;
+  return {
+    candidateUsdPerMillion: usdPerMillion(candidate),
+    recordedUsdPerMillion: usdPerMillion(Math.min(...exceeded))
+  };
+}
+function applicableVerdicts(verdicts) {
+  const selected = [];
+  const reportOnly = [];
+  const unknownPrice = [];
+  const recommended = verdicts.filter(
+    ({ verdict, cascadeStatus }) => verdict.decision === "recommend" && (cascadeStatus === "confirmed" || cascadeStatus === "not-required")
+  ).sort(
+    (left, right) => compareText(left.verdict.familyId, right.verdict.familyId)
+  );
+  for (const applyVerdict of recommended) {
+    const { listPrices, swaps } = applyVerdict;
+    const priced = new Map(
+      listPrices.callSites.map(({ stepId, recorded }) => [stepId, recorded])
+    );
+    if (pricierThanRecorded(listPrices) !== void 0) {
+      reportOnly.push(applyVerdict);
+    } else if (listPrices.candidate === null || listPrices.callSites.length === 0 || listPrices.callSites.some(({ recorded }) => recorded === null) || swaps.some(
+      ({ stepRecord, toModel }) => toModel !== listPrices.candidateId || !priced.has(stepRecord.stepId)
+    )) {
+      unknownPrice.push(applyVerdict);
+    } else {
+      selected.push(applyVerdict);
+    }
+  }
+  return { selected, reportOnly, unknownPrice };
+}
 var caseIdPattern = /^[0-9a-f]{64}$/;
 var ApplyServiceError = class extends Error {
   code;
@@ -41319,11 +41377,28 @@ async function applySwaps({
       { warnings: conventions.warnings }
     );
   }
-  const selected = verdicts.filter(
-    ({ verdict, cascadeStatus }) => verdict.decision === "recommend" && (cascadeStatus === "confirmed" || cascadeStatus === "not-required")
-  ).sort(
-    (left, right) => compareText(left.verdict.familyId, right.verdict.familyId)
-  );
+  const { selected, reportOnly, unknownPrice } = applicableVerdicts(verdicts);
+  if (unknownPrice.length > 0) {
+    return refusal(
+      "candidate_price_unknown",
+      "The stored evidence does not carry the list price of the validated candidate or of the recorded model, so rightmodeler cannot show that this swap does not cost more. Run init again to refresh the evidence.",
+      { families: unknownPrice.map(({ verdict }) => verdict.familyId) }
+    );
+  }
+  if (selected.length === 0 && reportOnly.length > 0) {
+    return refusal(
+      "candidate_costs_more",
+      "The validated candidate costs more than the recorded model, so this result is report only and rightmodeler does not open a pull request for it; change the model identifier by hand if you want this swap.",
+      {
+        families: reportOnly.map(({ verdict, listPrices }) => ({
+          familyId: verdict.familyId,
+          candidateId: listPrices.candidateId,
+          ...pricierThanRecorded(listPrices)
+        }))
+      }
+    );
+  }
+  const reportOnlyFamilies = reportOnly.map(({ verdict }) => verdict.familyId);
   if (selected.length === 0) {
     return refusal(
       "no_confirmed_recommendation",
@@ -41408,7 +41483,8 @@ async function applySwaps({
       prNumber: existing.prNumber,
       branch: existing.branch ?? branch,
       title: existing.title ?? title,
-      ...requestedReviewers2
+      ...requestedReviewers2,
+      reportOnlyFamilies
     };
   }
   const head = await gitOutput2(repoDir, ["rev-parse", "HEAD"]);
@@ -41507,7 +41583,8 @@ async function applySwaps({
       body: evidenceBody(conventions, selected, codeContext),
       files: formatted.files.map(({ path }) => path),
       reviewers: reviewerSet.reviewers,
-      teamReviewers: reviewerSet.teamReviewers
+      teamReviewers: reviewerSet.teamReviewers,
+      reportOnlyFamilies
     };
   }
   const remediation = createAppliedRemediationLifecycleEvent({
@@ -41714,7 +41791,8 @@ async function applySwaps({
     prNumber: pullRequest.number,
     branch,
     title,
-    ...requestedReviewers
+    ...requestedReviewers,
+    reportOnlyFamilies
   };
 }
 
@@ -46378,11 +46456,18 @@ var familyOutcomeSchema = external_exports.strictObject({
     "recommend",
     "recommend (gated)",
     "recommend (unconfirmed)",
+    "recommend (report only)",
     "reject",
     "abstain",
     "inconclusive"
   ]),
   effectiveRecommendation: external_exports.boolean(),
+  reportOnly: external_exports.strictObject({
+    reason: external_exports.literal("candidate_costs_more"),
+    candidateId: external_exports.string().min(1),
+    candidateUsdPerMillion: external_exports.number().nonnegative(),
+    recordedUsdPerMillion: external_exports.number().nonnegative()
+  }).optional(),
   confirmation: external_exports.strictObject({
     status: external_exports.enum([
       "not_required",
@@ -46582,7 +46667,8 @@ async function runPipeline(options) {
       ...await planStages(context2, options),
       executedStages: [],
       verdicts: verdicts2,
-      recommendationExists: false
+      recommendationExists: false,
+      reportOnlyExists: false
     };
   }
   await repositoryRevision(context2.repo);
@@ -46649,7 +46735,8 @@ async function runPipeline(options) {
     ...state.stages.report === void 0 ? {} : { reportPath: reportPath(context2) },
     recommendationExists: decisionOutput?.families.some(
       ({ effectiveRecommendation }) => effectiveRecommendation
-    ) ?? false
+    ) ?? false,
+    reportOnlyExists: decisionOutput?.families.some(isReportOnlyRecommendation) ?? false
   };
 }
 async function estimateReplay(options) {
@@ -47103,9 +47190,7 @@ async function recoverApprovedSwapSet(context2, event) {
       );
       for (const plan of plans) {
         for (const decision of [...aggregates, ...confirmations]) {
-          const selected = decision.families.filter(
-            (family) => family.verdict.decision === "recommend" && family.gates.every(({ pass }) => pass) && (family.confirmation === void 0 || family.confirmation.status === "not_required" || family.confirmation.status === "confirmed") && family.selection.status === "selected"
-          ).sort((left, right) => compareText(left.familyId, right.familyId));
+          const selected = approvableFamilies(decision.families);
           if (canonicalJson(selected.map(({ familyId }) => familyId)) !== canonicalJson([...event.familyIds].sort(compareText))) {
             continue;
           }
@@ -47159,6 +47244,11 @@ function canonicalApprovedSwaps(swaps) {
   return [...swaps].sort(
     (left, right) => compareText(left.familyId, right.familyId) || compareText(left.path, right.path) || compareText(left.stepId, right.stepId) || compareText(left.fromModel, right.fromModel) || compareText(left.toModel, right.toModel)
   );
+}
+function approvableFamilies(families) {
+  return families.filter(
+    (family) => family.verdict.decision === "recommend" && family.gates.every(({ pass }) => pass) && (family.confirmation === void 0 || family.confirmation.status === "not_required" || family.confirmation.status === "confirmed") && family.selection.status === "selected" && family.reportOnly === void 0
+  ).sort((left, right) => compareText(left.familyId, right.familyId));
 }
 async function readSetupArtifacts(context2, stage) {
   const cached2 = context2.cache.setupArtifacts.get(stage);
@@ -47318,6 +47408,12 @@ async function prepareApply(context2) {
       throw new Error(`Missing blast radius for family ${family.familyId}`);
     }
     const measuredRoute = planRouteOfWinner(ledger, plan, family.verdict);
+    const pricing = familyListPricing(
+      plan,
+      replay.candidates,
+      family.familyId,
+      candidate ?? family.verdict.candidateId
+    );
     return {
       verdict: family.verdict,
       releaseGates: family.gates,
@@ -47348,7 +47444,12 @@ async function prepareApply(context2) {
         costDeltaPct: null,
         winnerLatencyP50Ms: null
       },
-      ...measuredRoute === void 0 ? {} : { planRoute: measuredRoute }
+      ...measuredRoute === void 0 ? {} : { planRoute: measuredRoute },
+      listPrices: applyListPrices(
+        pricing.candidateId,
+        pricing.candidate,
+        pricing.callSites
+      )
     };
   });
   return {
@@ -47713,7 +47814,7 @@ async function inputDigest(stage, context2, state) {
     const reconciled = await loadReconcile(context2);
     const aggregateOutput = await loadAggregateOutput(context2);
     const needsConfirmation = aggregateOutput.families.some(
-      (family) => family.effectiveRecommendation && familyNeedsConfirmation(family.familyId, plan, reconciled.records)
+      (family) => clearedEveryGate(family) && familyNeedsConfirmation(family.familyId, plan, reconciled.records)
     );
     extra.modeBConfig = context2.modeBConfig === void 0 ? "missing" : digest(jsonValue2(context2.modeBConfig));
     if (context2.modeBConfig !== void 0 && needsConfirmation) {
@@ -49200,20 +49301,73 @@ function buildFamilyOutcomes(plan, allVerdicts, candidates, familyBlocks, ceilin
       continue;
     }
     const gates = evaluateGates([verdict], policy);
-    const effectiveRecommendation = verdict.decision === "recommend" && selection.status === "selected" && gates.every(({ pass }) => pass);
-    const decisionDisplay = verdict.decision === "recommend" && !effectiveRecommendation ? "recommend (gated)" : verdict.decision;
+    const reportOnly = reportOnlyFor(
+      familyListPricing(plan, candidates, familyId, verdict.candidateId)
+    );
     const outcome = {
       familyId,
       verdict,
       referenceCeiling,
       selection,
       gates,
-      decisionDisplay,
-      effectiveRecommendation
+      ...familyDecision(verdict, selection, gates, reportOnly),
+      ...reportOnly === void 0 ? {} : { reportOnly }
     };
     families.push(outcome);
   }
   return families;
+}
+function familyDecision(verdict, selection, gates, reportOnly) {
+  if (verdict.decision !== "recommend") {
+    return {
+      decisionDisplay: verdict.decision,
+      effectiveRecommendation: false
+    };
+  }
+  if (selection.status !== "selected" || !gates.every(({ pass }) => pass)) {
+    return {
+      decisionDisplay: "recommend (gated)",
+      effectiveRecommendation: false
+    };
+  }
+  return reportOnly === void 0 ? { decisionDisplay: "recommend", effectiveRecommendation: true } : {
+    decisionDisplay: "recommend (report only)",
+    effectiveRecommendation: false
+  };
+}
+function isReportOnlyRecommendation(family) {
+  return family.decisionDisplay === "recommend (report only)";
+}
+function clearedEveryGate(family) {
+  return family.effectiveRecommendation || isReportOnlyRecommendation(family);
+}
+function familyListPricing(plan, candidates, familyId, candidateId3) {
+  const steps = plan.steps.filter((step) => step.family === familyId);
+  const assignments = steps.flatMap(
+    ({ stepId }) => candidates.find((assignment) => assignment.stepId === stepId) ?? []
+  );
+  return {
+    candidateId: candidateId3,
+    candidate: assignments.flatMap((assignment) => assignment.candidates).find(({ id }) => id === candidateId3)?.pricing ?? null,
+    callSites: steps.map(({ stepId }) => ({
+      stepId,
+      recordedPricing: assignments.find((assignment) => assignment.stepId === stepId)?.currentPricing ?? null
+    }))
+  };
+}
+function reportOnlyFor(pricing) {
+  const pricier = pricing.callSites.filter(
+    ({ recordedPricing }) => costsMoreThanRecorded(pricing.candidate, recordedPricing) === true
+  );
+  if (pricier.length === 0) return void 0;
+  const prices = pricierThanRecorded(
+    applyListPrices(pricing.candidateId, pricing.candidate, pricier)
+  );
+  return {
+    reason: "candidate_costs_more",
+    candidateId: pricing.candidateId,
+    ...prices
+  };
 }
 function familyCandidates(plan, candidates, familyId) {
   const familyStepIds = new Set(
@@ -49353,7 +49507,7 @@ async function executeConfirm(context2, inputDigestValue, runId) {
   const initial = await loadAggregateOutput(context2);
   const needsConfirmation = new Set(
     initial.families.filter(
-      (family) => family.effectiveRecommendation && familyNeedsConfirmation(family.familyId, plan, reconciled.records)
+      (family) => clearedEveryGate(family) && familyNeedsConfirmation(family.familyId, plan, reconciled.records)
     ).map(({ familyId }) => familyId)
   );
   const confirmations = /* @__PURE__ */ new Map();
@@ -50532,7 +50686,7 @@ function isMissing2(error51) {
   return error51.code === "ENOENT";
 }
 function blockedFamilyDiagnosis(family, aggregationFacts) {
-  if (family.effectiveRecommendation || family.verdict.decision === "reject") {
+  if (clearedEveryGate(family) || family.verdict.decision === "reject") {
     return void 0;
   }
   const reason = family.verdict.abstainReason?.reason;
@@ -52139,7 +52293,8 @@ function createProgram(io = processIo, runtime = processRuntime) {
         ...await planPipeline(options),
         executedStages: [],
         verdicts: [],
-        recommendationExists: false
+        recommendationExists: false,
+        reportOnlyExists: false
       } : runPipeline(options)
     );
     reporter.result(result2);

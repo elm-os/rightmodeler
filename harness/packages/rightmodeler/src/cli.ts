@@ -296,6 +296,7 @@ export function createProgram(
             executedStages: [],
             verdicts: [],
             recommendationExists: false,
+            reportOnlyExists: false,
           }
         : runPipeline(options),
     );

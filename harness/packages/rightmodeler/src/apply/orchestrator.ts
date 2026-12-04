@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 
 import {
   appendLifecycleEvent,
+  blendedPrice,
   canonicalJson,
   compareText,
   computeRunSpecDigest,
@@ -13,6 +14,7 @@ import {
   lifecycleDetail,
   type JsonValue,
   type LifecycleEvent,
+  type ModelPricing,
   type Store,
 } from "@rightmodeler/core";
 import type { FamilyVerdict, GateResult } from "@rightmodeler/kernel";
@@ -84,10 +86,113 @@ export interface ApplyVerdict {
     readonly winnerLatencyP50Ms: number | null;
   };
   readonly planRoute?: string;
+  readonly listPrices: ApplyListPrices;
+}
+
+// Blended list prices in USD per token, as data. Apply decides from these
+// whether a swap costs more and never trusts a stored report-only label.
+export interface ApplyListPrices {
+  readonly candidateId: string | null;
+  readonly candidate: number | null;
+  readonly callSites: readonly {
+    readonly stepId: string;
+    readonly recorded: number | null;
+  }[];
+}
+
+export function applyListPrices(
+  candidateId: string | null,
+  candidatePricing: ModelPricing | null,
+  callSites: readonly {
+    readonly stepId: string;
+    readonly recordedPricing: ModelPricing | null;
+  }[],
+): ApplyListPrices {
+  return {
+    candidateId,
+    candidate: blendedPrice({ pricing: candidatePricing }),
+    callSites: callSites.map(({ stepId, recordedPricing }) => ({
+      stepId,
+      recorded: blendedPrice({ pricing: recordedPricing }),
+    })),
+  };
+}
+
+function usdPerMillion(pricePerToken: number): number {
+  return Number((pricePerToken * 1e6).toPrecision(12));
+}
+
+// The candidate price against the cheapest recorded price it exceeds, or
+// undefined when it costs more at no call site with a known price.
+export function pricierThanRecorded(
+  prices: ApplyListPrices,
+):
+  | {
+      readonly candidateUsdPerMillion: number;
+      readonly recordedUsdPerMillion: number;
+    }
+  | undefined {
+  const candidate = prices.candidate;
+  if (candidate === null) return undefined;
+  const exceeded = prices.callSites.flatMap(({ recorded }) =>
+    recorded !== null && candidate > recorded ? [recorded] : [],
+  );
+  if (exceeded.length === 0) return undefined;
+  return {
+    candidateUsdPerMillion: usdPerMillion(candidate),
+    recordedUsdPerMillion: usdPerMillion(Math.min(...exceeded)),
+  };
+}
+
+// Splits the recommended, cascade-clear families by list price. Only
+// `selected` may reach a pull request: a family whose candidate costs more at
+// any call site is report only, and one whose prices are not all known
+// cannot show that it does not cost more.
+export function applicableVerdicts(verdicts: readonly ApplyVerdict[]): {
+  readonly selected: ApplyVerdict[];
+  readonly reportOnly: ApplyVerdict[];
+  readonly unknownPrice: ApplyVerdict[];
+} {
+  const selected: ApplyVerdict[] = [];
+  const reportOnly: ApplyVerdict[] = [];
+  const unknownPrice: ApplyVerdict[] = [];
+  const recommended = verdicts
+    .filter(
+      ({ verdict, cascadeStatus }) =>
+        verdict.decision === "recommend" &&
+        (cascadeStatus === "confirmed" || cascadeStatus === "not-required"),
+    )
+    .sort((left, right) =>
+      compareText(left.verdict.familyId, right.verdict.familyId),
+    );
+  for (const applyVerdict of recommended) {
+    const { listPrices, swaps } = applyVerdict;
+    const priced = new Map(
+      listPrices.callSites.map(({ stepId, recorded }) => [stepId, recorded]),
+    );
+    if (pricierThanRecorded(listPrices) !== undefined) {
+      reportOnly.push(applyVerdict);
+    } else if (
+      listPrices.candidate === null ||
+      listPrices.callSites.length === 0 ||
+      listPrices.callSites.some(({ recorded }) => recorded === null) ||
+      swaps.some(
+        ({ stepRecord, toModel }) =>
+          toModel !== listPrices.candidateId || !priced.has(stepRecord.stepId),
+      )
+    ) {
+      unknownPrice.push(applyVerdict);
+    } else {
+      selected.push(applyVerdict);
+    }
+  }
+  return { selected, reportOnly, unknownPrice };
 }
 
 export type ApplyRefusalCode =
   | "no_confirmed_recommendation"
+  | "candidate_price_unknown"
+  | "candidate_costs_more"
   | "release_gate_failed"
   | "inconsistent_evidence"
   | "previously_rejected"
@@ -126,6 +231,7 @@ export type ApplyResult =
       readonly files: readonly string[];
       readonly reviewers: readonly string[];
       readonly teamReviewers: readonly string[];
+      readonly reportOnlyFamilies: readonly string[];
     }
   | {
       readonly status: "existing" | "applied";
@@ -135,6 +241,7 @@ export type ApplyResult =
       readonly title: string;
       readonly reviewers: readonly string[];
       readonly teamReviewers: readonly string[];
+      readonly reportOnlyFamilies: readonly string[];
     };
 
 interface ReviewerSet {
@@ -876,15 +983,28 @@ export async function applySwaps({
     );
   }
 
-  const selected = verdicts
-    .filter(
-      ({ verdict, cascadeStatus }) =>
-        verdict.decision === "recommend" &&
-        (cascadeStatus === "confirmed" || cascadeStatus === "not-required"),
-    )
-    .sort((left, right) =>
-      compareText(left.verdict.familyId, right.verdict.familyId),
+  const { selected, reportOnly, unknownPrice } = applicableVerdicts(verdicts);
+  if (unknownPrice.length > 0) {
+    return refusal(
+      "candidate_price_unknown",
+      "The stored evidence does not carry the list price of the validated candidate or of the recorded model, so rightmodeler cannot show that this swap does not cost more. Run init again to refresh the evidence.",
+      { families: unknownPrice.map(({ verdict }) => verdict.familyId) },
     );
+  }
+  if (selected.length === 0 && reportOnly.length > 0) {
+    return refusal(
+      "candidate_costs_more",
+      "The validated candidate costs more than the recorded model, so this result is report only and rightmodeler does not open a pull request for it; change the model identifier by hand if you want this swap.",
+      {
+        families: reportOnly.map(({ verdict, listPrices }) => ({
+          familyId: verdict.familyId,
+          candidateId: listPrices.candidateId,
+          ...pricierThanRecorded(listPrices)!,
+        })),
+      },
+    );
+  }
+  const reportOnlyFamilies = reportOnly.map(({ verdict }) => verdict.familyId);
   if (selected.length === 0) {
     return refusal(
       "no_confirmed_recommendation",
@@ -978,6 +1098,7 @@ export async function applySwaps({
       branch: existing.branch ?? branch,
       title: existing.title ?? title,
       ...requestedReviewers,
+      reportOnlyFamilies,
     };
   }
 
@@ -1085,6 +1206,7 @@ export async function applySwaps({
       files: formatted.files.map(({ path }) => path),
       reviewers: reviewerSet.reviewers,
       teamReviewers: reviewerSet.teamReviewers,
+      reportOnlyFamilies,
     };
   }
 
@@ -1310,5 +1432,6 @@ export async function applySwaps({
     branch,
     title,
     ...requestedReviewers,
+    reportOnlyFamilies,
   };
 }

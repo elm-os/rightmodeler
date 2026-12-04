@@ -1,0 +1,260 @@
+import {
+  GATE_IDS,
+  type FamilyVerdict,
+  type GateResult,
+  type WinnerSelection,
+} from "@rightmodeler/kernel";
+import { describe, expect, it } from "vitest";
+
+import {
+  approvableFamilies,
+  blockedFamilyDiagnosis,
+  clearedEveryGate,
+  familyDecision,
+  isReportOnlyRecommendation,
+  reportOnlyFor,
+} from "./pipeline.js";
+
+type Family = Parameters<typeof blockedFamilyDiagnosis>[0];
+
+const candidateId = "acme/large-2";
+
+function verdict(
+  familyId: string,
+  decision: FamilyVerdict["decision"] = "recommend",
+): FamilyVerdict {
+  const common = {
+    evidenceQuestionId: "evidence-question-1",
+    corpusSplit: "holdout",
+    familyId,
+    candidateId,
+    candidateFamily: "acme-large",
+    caseIds: ["a".repeat(64)],
+    candidateCostUsd: 0.000_002,
+    gatePolicyVersion: "gate-policy-7",
+    referenceCeilingMultiplier: 1,
+    evaluatorKinds: [],
+    weakestEvaluatorKind: "judge",
+    nExecutions: 20,
+    nReviewTrials: 20,
+    nTrajectories: 20,
+    nDistinctSteps: 1,
+    excludedExecutions: 0,
+    excludedFraction: 0,
+    assessmentAbsent: 0,
+    assessmentAbsentReasons: [],
+    worstCaseBound: 0.91,
+    availability: {
+      availableExecutions: 20,
+      executions: 20,
+      rate: 1,
+      lowerBound: 0.9,
+    },
+    unsafeSubstitutions: 0,
+    coveredEvidenceCases: 20,
+    requiredAbstentions: 0,
+    satisfiedRequiredAbstentions: 0,
+  } as const;
+  return decision === "abstain"
+    ? {
+        ...common,
+        decision,
+        abstainReason: {
+          reason: "excluded_fraction_exceeded",
+          observed: 0,
+          required: 1,
+        },
+      }
+    : { ...common, decision };
+}
+
+const selected: WinnerSelection = {
+  status: "selected",
+  shortlistedCandidateIds: [candidateId],
+  confirmedCandidateId: candidateId,
+  selectedCandidateId: candidateId,
+  selectionAdjustedEstimate: {
+    point: 0.95,
+    lower: 0.9,
+    upper: 0.99,
+    confidence: 0.95,
+    comparisons: 1,
+    evaluatorKind: "judge",
+    method: "wilson",
+  },
+  holdoutRequired: false,
+};
+const holdoutFailed: WinnerSelection = {
+  ...selected,
+  status: "holdout_failed",
+};
+
+function gates(pass = true): GateResult[] {
+  return GATE_IDS.map((id) => ({ id, pass, reason: `${id}` }));
+}
+
+const pricier = {
+  reason: "candidate_costs_more",
+  candidateId,
+  candidateUsdPerMillion: 2,
+  recordedUsdPerMillion: 1,
+} as const;
+
+function family(
+  familyId: string,
+  options: {
+    readonly reportOnly?: boolean;
+    readonly confirmation?: NonNullable<Family["confirmation"]>["status"];
+  } = {},
+): Family {
+  const reportOnly = options.reportOnly === true ? pricier : undefined;
+  const familyVerdict = verdict(familyId);
+  const decision = familyDecision(familyVerdict, selected, gates(), reportOnly);
+  const blocked = options.confirmation === "blocked";
+  return {
+    familyId,
+    verdict: familyVerdict,
+    referenceCeiling: {
+      family: familyId,
+      multiplier: 1,
+      baseMultiplier: 1,
+      baseSource: "default",
+      referenceCount: 0,
+      verifiedCuratedReferences: 0,
+    },
+    selection: selected,
+    gates: gates(),
+    ...decision,
+    ...(blocked
+      ? {
+          decisionDisplay: "recommend (unconfirmed)" as const,
+          effectiveRecommendation: false,
+        }
+      : {}),
+    ...(reportOnly === undefined ? {} : { reportOnly }),
+    ...(options.confirmation === undefined
+      ? {}
+      : {
+          confirmation: {
+            status: options.confirmation,
+            runSetsUsed: 0,
+            culprits: [],
+            cascadeSeedStepId: null,
+          },
+        }),
+  };
+}
+
+describe("report-only family decision", () => {
+  it("applies the display precedence abstain, gated, report only", () => {
+    expect(
+      familyDecision(verdict("f", "abstain"), selected, gates(), pricier),
+    ).toEqual({ decisionDisplay: "abstain", effectiveRecommendation: false });
+    expect(
+      familyDecision(verdict("f", "reject"), selected, gates(), pricier),
+    ).toEqual({ decisionDisplay: "reject", effectiveRecommendation: false });
+    expect(
+      familyDecision(verdict("f"), selected, gates(false), pricier),
+    ).toEqual({
+      decisionDisplay: "recommend (gated)",
+      effectiveRecommendation: false,
+    });
+    expect(
+      familyDecision(verdict("f"), holdoutFailed, gates(), pricier),
+    ).toEqual({
+      decisionDisplay: "recommend (gated)",
+      effectiveRecommendation: false,
+    });
+    expect(familyDecision(verdict("f"), selected, gates(), pricier)).toEqual({
+      decisionDisplay: "recommend (report only)",
+      effectiveRecommendation: false,
+    });
+    expect(familyDecision(verdict("f"), selected, gates(), undefined)).toEqual({
+      decisionDisplay: "recommend",
+      effectiveRecommendation: true,
+    });
+  });
+
+  it("labels a family report only when the candidate costs more at any call site", () => {
+    const cheap = { input: 0.000_000_5, output: 0.000_000_5 };
+    const mid = { input: 0.000_001, output: 0.000_001 };
+    const dear = { input: 0.000_002, output: 0.000_002 };
+    const pricing = (
+      candidate: typeof mid | null,
+      recorded: ReadonlyArray<typeof mid | null>,
+    ) => ({
+      candidateId,
+      candidate,
+      callSites: recorded.map((recordedPricing, index) => ({
+        stepId: `step-${index}`,
+        recordedPricing,
+      })),
+    });
+
+    expect(reportOnlyFor(pricing(mid, [dear, cheap]))).toEqual({
+      reason: "candidate_costs_more",
+      candidateId,
+      candidateUsdPerMillion: 1,
+      recordedUsdPerMillion: 0.5,
+    });
+    expect(reportOnlyFor(pricing(dear, [mid, cheap]))).toMatchObject({
+      candidateUsdPerMillion: 2,
+      recordedUsdPerMillion: 0.5,
+    });
+    expect(reportOnlyFor(pricing(mid, [mid, dear]))).toBeUndefined();
+    expect(reportOnlyFor(pricing(mid, [null, cheap]))).toMatchObject({
+      recordedUsdPerMillion: 0.5,
+    });
+    // An unknown price never labels a family report only, so a 0.6.5 store
+    // keeps its recommendation.
+    expect(reportOnlyFor(pricing(mid, [null]))).toBeUndefined();
+    expect(reportOnlyFor(pricing(null, [cheap]))).toBeUndefined();
+    expect(reportOnlyFor(pricing(mid, []))).toBeUndefined();
+  });
+
+  it("keeps a report-only family eligible for confirmation", () => {
+    expect(clearedEveryGate(family("f", { reportOnly: true }))).toBe(true);
+    expect(clearedEveryGate(family("f"))).toBe(true);
+    expect(
+      clearedEveryGate(
+        family("f", { reportOnly: true, confirmation: "blocked" }),
+      ),
+    ).toBe(false);
+    expect(
+      clearedEveryGate({
+        decisionDisplay: "recommend (gated)",
+        effectiveRecommendation: false,
+      }),
+    ).toBe(false);
+    expect(isReportOnlyRecommendation(family("f", { reportOnly: true }))).toBe(
+      true,
+    );
+    expect(isReportOnlyRecommendation(family("f"))).toBe(false);
+  });
+
+  it("does not list a report-only family as blocked, but still lists an unconfirmed one", () => {
+    expect(
+      blockedFamilyDiagnosis(family("f", { reportOnly: true }), []),
+    ).toBeUndefined();
+    expect(blockedFamilyDiagnosis(family("f"), [])).toBeUndefined();
+    expect(
+      blockedFamilyDiagnosis(
+        family("f", { reportOnly: true, confirmation: "blocked" }),
+        [],
+      ),
+    ).toBeDefined();
+  });
+
+  it("matches the approved swap set of a mixed run without its report-only families", () => {
+    const families = [
+      family("summarize", { reportOnly: true, confirmation: "not_required" }),
+      family("extract", { confirmation: "confirmed" }),
+      family("classify"),
+      family("triage", { confirmation: "blocked" }),
+    ];
+
+    expect(
+      approvableFamilies(families).map(({ familyId }) => familyId),
+    ).toEqual(["classify", "extract"]);
+  });
+});

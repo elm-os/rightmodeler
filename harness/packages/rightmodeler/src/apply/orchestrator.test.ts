@@ -280,6 +280,7 @@ function applyVerdict(
     readonly releaseGates?: readonly GateResult[];
     readonly toModel?: string;
     readonly contentHash?: string;
+    readonly candidatePrice?: number | null;
   } = {},
 ): ApplyVerdict {
   const stepRecord: StepRecord = {
@@ -320,6 +321,14 @@ function applyVerdict(
       incumbentCostPerCaseUsd: 0.000_3,
       costDeltaPct: -60,
       winnerLatencyP50Ms: 820,
+    },
+    listPrices: {
+      candidateId: options.toModel ?? "acme/small-1",
+      candidate:
+        options.candidatePrice === undefined
+          ? 0.000_000_5
+          : options.candidatePrice,
+      callSites: [{ stepId: stepRecord.stepId, recorded: 0.000_001 }],
     },
   };
 }
@@ -773,6 +782,109 @@ describe("applySwaps", () => {
     ]);
     expect(githubWrites(harness.stub)).toEqual([]);
     expect(await lifecycleEvents(harness.store)).toEqual([]);
+  });
+
+  it("refuses a candidate that costs more than the recorded model before any GitHub call", async () => {
+    const harness = await createHarness();
+
+    for (const dryRun of [true, false]) {
+      const refused = requireRefused(
+        await runApply(
+          harness,
+          [applyVerdict(harness, { candidatePrice: 0.000_002 })],
+          dryRun,
+        ),
+      );
+
+      expect(refused.reasons).toEqual([
+        {
+          code: "candidate_costs_more",
+          message:
+            "The validated candidate costs more than the recorded model, so this result is report only and rightmodeler does not open a pull request for it; change the model identifier by hand if you want this swap.",
+          detail: {
+            families: [
+              {
+                familyId: harness.stepRecord.family,
+                candidateId: "acme/small-1",
+                candidateUsdPerMillion: 2,
+                recordedUsdPerMillion: 1,
+              },
+            ],
+          },
+        },
+      ]);
+    }
+    expect(
+      harness.stub.getHits().filter(({ path }) => !path.startsWith("/__test/")),
+    ).toEqual([]);
+    expect(await lifecycleEvents(harness.store)).toEqual([]);
+  });
+
+  it("refuses when the stored evidence lacks a list price", async () => {
+    const harness = await createHarness();
+    const unpricedCallSite: ApplyVerdict = {
+      ...applyVerdict(harness),
+      listPrices: {
+        candidateId: "acme/small-1",
+        candidate: 0.000_000_5,
+        callSites: [{ stepId: harness.stepRecord.stepId, recorded: null }],
+      },
+    };
+
+    for (const verdict of [
+      applyVerdict(harness, { candidatePrice: null }),
+      unpricedCallSite,
+    ]) {
+      const refused = requireRefused(await runApply(harness, [verdict], true));
+      expect(refused.reasons).toEqual([
+        {
+          code: "candidate_price_unknown",
+          message:
+            "The stored evidence does not carry the list price of the validated candidate or of the recorded model, so rightmodeler cannot show that this swap does not cost more. Run init again to refresh the evidence.",
+          detail: { families: [harness.stepRecord.family] },
+        },
+      ]);
+    }
+    expect(githubWrites(harness.stub)).toEqual([]);
+  });
+
+  it("opens the cheaper families of a mixed run and lists the report-only ones", async () => {
+    const harness = await createHarness();
+    const cheaper = applyVerdict(harness);
+    const pricierVerdict = applyVerdict(harness, { candidatePrice: 0.000_002 });
+    const pricier: ApplyVerdict = {
+      ...pricierVerdict,
+      verdict: { ...pricierVerdict.verdict, familyId: "extract" },
+    };
+
+    const alone = await runApply(harness, [cheaper], true);
+    const mixed = await runApply(harness, [pricier, cheaper], true);
+
+    expect(alone).toMatchObject({ status: "dry_run", reportOnlyFamilies: [] });
+    expect(mixed).toMatchObject({
+      status: "dry_run",
+      reportOnlyFamilies: ["extract"],
+    });
+    if (mixed.status !== "dry_run" || alone.status !== "dry_run") {
+      throw new Error("expected dry runs");
+    }
+    expect(mixed.runSpecDigest).toBe(alone.runSpecDigest);
+    expect(mixed.title).toBe(alone.title);
+    expect(mixed.body).not.toContain("extract");
+
+    const applied = await runApply(harness, [pricier, cheaper]);
+    expect(applied).toMatchObject({
+      status: "applied",
+      reportOnlyFamilies: ["extract"],
+    });
+    const opened = (await lifecycleEvents(harness.store)).find(
+      ({ kind }) => kind === "pr_opened",
+    );
+    expect(opened?.familyIds).toEqual([harness.stepRecord.family]);
+    await expect(runApply(harness, [pricier, cheaper])).resolves.toMatchObject({
+      status: "existing",
+      reportOnlyFamilies: ["extract"],
+    });
   });
 
   it("refuses gate (b) when a release gate is not green", async () => {
