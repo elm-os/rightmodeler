@@ -20,7 +20,12 @@ export function blendedPrice(
   model: Pick<ModelCatalogEntry, "pricing">,
 ): number | null {
   if (model.pricing === null) return null;
-  return (3 * model.pricing.input + model.pricing.output) / 4;
+  // Rounded to twelve significant digits: two prices that differ only by
+  // floating-point noise are the same list price, and real list prices
+  // differ by far more.
+  return Number(
+    ((3 * model.pricing.input + model.pricing.output) / 4).toPrecision(12),
+  );
 }
 
 // The one list-price comparison that decides whether a candidate is report

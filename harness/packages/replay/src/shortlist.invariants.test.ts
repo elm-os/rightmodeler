@@ -318,3 +318,58 @@ describe("shortlist invariants (exhaustive)", () => {
     expect(namedAtOrAbovePrice).toBeGreaterThan(0);
   });
 });
+
+// Real price points where two models share one list price and their raw
+// blends differ only by floating-point noise. A same-price model is not
+// cheaper, so only --include-newer or a named candidate brings it in.
+describe("shortlist at the same list price", () => {
+  const pairs = [
+    [
+      { input: 0.000_000_14, output: 0.000_000_28 },
+      { input: 0.000_000_1, output: 0.000_000_4 },
+    ],
+    [
+      { input: 0.000_000_5, output: 0.000_002_5 },
+      { input: 0.000_000_6, output: 0.000_002_2 },
+    ],
+    [
+      { input: 0.000_001, output: 0.000_005 },
+      { input: 0.000_001_5, output: 0.000_003_5 },
+    ],
+  ] as const;
+  const entry = (
+    id: string,
+    pricing: { input: number; output: number },
+    releasedAt: number,
+  ): ModelCatalogEntry => ({
+    id,
+    family: "vendor",
+    contextLength: 1_000,
+    pricing,
+    supportsTools: true,
+    supportsStructuredOutput: true,
+    releasedAt,
+  });
+
+  it("leaves a same-price model out by default and takes it when newer or named, in both directions", () => {
+    let checked = 0;
+    for (const pair of pairs) {
+      for (const [recorded, candidate] of [pair, [pair[1], pair[0]]]) {
+        const catalog = [
+          entry("vendor/current", recorded, 2),
+          entry("vendor/same", candidate, 3),
+        ];
+        const listed = (options: Parameters<typeof shortlist>[2]) =>
+          shortlist([step], catalog, {
+            releasedWithin: { since: 1 },
+            ...options,
+          })[0]!.candidates.map(({ id }) => id);
+        expect(listed({})).toEqual([]);
+        expect(listed({ includeNewer: true })).toEqual(["vendor/same"]);
+        expect(listed({ named: ["vendor/same"] })).toEqual(["vendor/same"]);
+        checked += 1;
+      }
+    }
+    expect(checked).toBe(6);
+  });
+});

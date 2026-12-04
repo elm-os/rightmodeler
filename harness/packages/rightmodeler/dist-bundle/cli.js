@@ -10602,7 +10602,7 @@ import { randomUUID as randomUUID5 } from "node:crypto";
 function blendedPrice(model) {
   if (model.pricing === null)
     return null;
-  return (3 * model.pricing.input + model.pricing.output) / 4;
+  return Number(((3 * model.pricing.input + model.pricing.output) / 4).toPrecision(12));
 }
 function costsMoreThanRecorded(candidatePricing, recordedPricing) {
   const candidate = blendedPrice({ pricing: candidatePricing ?? null });

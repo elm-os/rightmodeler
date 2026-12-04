@@ -11,6 +11,7 @@ import type { Ledger, ModelPricing } from "@rightmodeler/core";
 import {
   applicableVerdicts,
   applyListPrices,
+  pricierThanRecorded,
   type ApplyVerdict,
 } from "./apply/orchestrator.js";
 import {
@@ -493,5 +494,77 @@ describe("unknown recorded prices", () => {
       ]),
     );
     expect(split).toEqual({ selected: 0, reportOnly: 0, unknownPrice: 1 });
+  });
+
+  // Real price points where two models share one list price and their raw
+  // blends differ only by floating-point noise.
+  const samePricePairs = [
+    [
+      { input: 0.000_000_14, output: 0.000_000_28 },
+      { input: 0.000_000_1, output: 0.000_000_4 },
+    ],
+    [
+      { input: 0.000_000_5, output: 0.000_002_5 },
+      { input: 0.000_000_6, output: 0.000_002_2 },
+    ],
+    [
+      { input: 0.000_001, output: 0.000_005 },
+      { input: 0.000_001_5, output: 0.000_003_5 },
+    ],
+  ] as const;
+  const recordedAt = (candidate: ModelPricing, recorded: ModelPricing) => {
+    const output = replay(candidate, ["known", "known", "known"]);
+    return {
+      ...output,
+      candidates: output.candidates.map((assignment) => ({
+        ...assignment,
+        currentPricing: recorded,
+      })),
+    };
+  };
+  const listPricing = (candidate: ModelPricing, recorded: ModelPricing) => ({
+    candidateId,
+    candidate,
+    callSites: steps.map((stepId) => ({ stepId, recordedPricing: recorded })),
+  });
+
+  it("recommends a candidate at the same list price as the recorded model, in both directions", async () => {
+    let checked = 0;
+    for (const pair of samePricePairs) {
+      for (const [candidate, recorded] of [pair, [pair[1], pair[0]]]) {
+        const { family, split } = await outcome(
+          recordedAt(candidate, recorded),
+        );
+        expect(family.decisionDisplay).toBe("recommend");
+        expect(family.reportOnly).toBeUndefined();
+        expect(split).toEqual({ selected: 1, reportOnly: 0, unknownPrice: 0 });
+        expect(reportOnlyFor(listPricing(candidate, recorded))).toBeUndefined();
+        expect(
+          pricierThanRecorded(
+            applyListPrices(
+              candidateId,
+              candidate,
+              listPricing(candidate, recorded).callSites,
+            ),
+          ),
+        ).toBeUndefined();
+        checked += 1;
+      }
+    }
+    expect(checked).toBe(6);
+  });
+
+  it("still labels report only a candidate at 0.1938 against 0.175 per million", async () => {
+    const candidate = { input: 0.000_000_193_8, output: 0.000_000_193_8 };
+    const recorded = { input: 0.000_000_1, output: 0.000_000_4 };
+    const { family, split } = await outcome(recordedAt(candidate, recorded));
+    expect(family.decisionDisplay).toBe("recommend (report only)");
+    expect(family.reportOnly).toEqual({
+      reason: "candidate_costs_more",
+      candidateId,
+      candidateUsdPerMillion: 0.1938,
+      recordedUsdPerMillion: 0.175,
+    });
+    expect(split).toEqual({ selected: 0, reportOnly: 1, unknownPrice: 0 });
   });
 });

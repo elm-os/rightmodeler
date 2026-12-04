@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { costsMoreThanRecorded, type ModelPricing } from "./catalog.js";
+import {
+  blendedPrice,
+  costsMoreThanRecorded,
+  type ModelPricing,
+} from "./catalog.js";
 
 describe("costsMoreThanRecorded", () => {
   it("compares blended list prices, three input tokens to one output token", () => {
@@ -62,5 +66,44 @@ describe("costsMoreThanRecorded", () => {
       }
     }
     expect(cases).toBe(27 * 27);
+  });
+});
+
+// Real price points from a gateway's model list where two models share one
+// list price and their raw blends differ only by floating-point noise.
+const samePricePairs = [
+  {
+    blended: 1.75e-7,
+    noisy: { input: 0.000_000_14, output: 0.000_000_28 },
+    exact: { input: 0.000_000_1, output: 0.000_000_4 },
+  },
+  {
+    blended: 0.000_001,
+    noisy: { input: 0.000_000_5, output: 0.000_002_5 },
+    exact: { input: 0.000_000_6, output: 0.000_002_2 },
+  },
+  {
+    blended: 0.000_002,
+    noisy: { input: 0.000_001, output: 0.000_005 },
+    exact: { input: 0.000_001_5, output: 0.000_003_5 },
+  },
+] as const;
+
+describe("blendedPrice at twelve significant digits", () => {
+  it("gives two models at the same list price one price, in both directions", () => {
+    for (const { blended, noisy, exact } of samePricePairs) {
+      expect(blendedPrice({ pricing: noisy })).toBe(blended);
+      expect(blendedPrice({ pricing: exact })).toBe(blended);
+      expect(costsMoreThanRecorded(noisy, exact)).toBe(false);
+      expect(costsMoreThanRecorded(exact, noisy)).toBe(false);
+    }
+  });
+
+  it("still tells a real price difference apart", () => {
+    const recorded = { input: 0.000_000_1, output: 0.000_000_4 };
+    const candidate = { input: 0.000_000_193_8, output: 0.000_000_193_8 };
+    expect(blendedPrice({ pricing: candidate })).toBe(1.938e-7);
+    expect(costsMoreThanRecorded(candidate, recorded)).toBe(true);
+    expect(costsMoreThanRecorded(recorded, candidate)).toBe(false);
   });
 });
