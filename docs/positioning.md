@@ -115,6 +115,11 @@ MCP server.
 OpenTelemetry, gateway logs). When `init` picks up Claude Code or Codex sessions on disk, or a
 file you point it at, say "the traces you already have", not "production traces".
 
+An app that records no prompts can validate on reference cases: test inputs run through its own
+prompt builders, each with an output the team accepts. Say "reference cases", not "production
+traces" and not "synthetic data", and say that a verdict on them measures agreement with the
+outputs in that file.
+
 ### What safe means
 
 Reuse this sentence verbatim wherever "safe" is defined:
