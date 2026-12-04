@@ -131,7 +131,7 @@ export function identifyCandidates(
   };
 }
 
-function scanContent(
+export function scanContent(
   normalizedPath: string,
   content: string,
   matchers: readonly Matcher[],
