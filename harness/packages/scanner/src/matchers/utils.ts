@@ -248,12 +248,56 @@ export function argumentKeys(callText: string): string[] {
   return [...new Set(keys)].sort();
 }
 
-function extractModelId(text: string): string | undefined {
+// A wrapper such as `gateway("x")` or `openai("x")` passes a model id through, while an
+// app helper such as `modelFor("router")` takes a lookup key, which is not a model id.
+function wrapperPassesModelId(
+  name: string,
+  literal: string,
+  content: string,
+): boolean {
+  if (literal.includes("/")) return true;
+  const id = name.replaceAll("$", "\\$");
+  const bare = (source: string): boolean => !/^(?:[./~#]|@\/)/.test(source);
+  const imports = [
+    new RegExp(
+      `\\bimport\\s*(?:type\\s+)?\\{[^}]*(?<![\\w$])${id}(?![\\w$])[^}]*\\}\\s*from\\s*["']([^"']+)["']`,
+      "g",
+    ),
+    new RegExp(`\\bimport\\s+${id}\\s+from\\s*["']([^"']+)["']`, "g"),
+  ];
+  if (
+    imports.some((pattern) =>
+      [...content.matchAll(pattern)].some((match) => bare(match[1]!)),
+    )
+  ) {
+    return true;
+  }
+  return new RegExp(`(?<![\\w$])${id}\\s*=\\s*create[A-Z][\\w$]*\\s*\\(`).test(
+    content,
+  );
+}
+
+function extractModelId(
+  text: string,
+  content: string,
+  filePath: string | undefined,
+): string | undefined {
   const model =
-    /\b(?:model|model_name)\s*[:=]\s*(?:[A-Za-z_$][\w$]*\s*\(\s*)?["']([A-Za-z0-9](?:[A-Za-z0-9._:/-]|\\\/)*)["']/i.exec(
+    /\b(?:model|model_name)\s*[:=]\s*(?:([A-Za-z_$][\w$]*)\s*\(\s*)?["']([A-Za-z0-9](?:[A-Za-z0-9._:/-]|\\\/)*)["']/i.exec(
       text,
     );
-  if (model !== null) return model[1]!.replaceAll("\\/", "/");
+  if (model !== null) {
+    const literal = model[2]!.replaceAll("\\/", "/");
+    const wrapper = model[1];
+    if (
+      wrapper === undefined ||
+      filePath?.endsWith(".py") === true ||
+      wrapperPassesModelId(wrapper, literal, content)
+    ) {
+      return literal;
+    }
+    return undefined;
+  }
   const reference =
     /\b(?:model|model_name)\s*[:=]\s*([A-Za-z_$][\w$]*)(?![\w$])(?!\s*[.(\[])/i.exec(
       text,
@@ -275,6 +319,7 @@ export function candidateFromText(params: {
   position: number;
   matchedText: string;
   callee: string;
+  filePath?: string;
   needsStructuredOutput?: boolean;
   needsTools?: boolean;
 }): CandidateMatch {
@@ -294,7 +339,11 @@ export function candidateFromText(params: {
     normalizedCallShape,
     needsTools: params.needsTools === true || keys.includes("tools"),
     needsStructuredOutput: params.needsStructuredOutput === true,
-    modelId: extractModelId(params.matchedText),
+    modelId: extractModelId(
+      params.matchedText,
+      params.content,
+      params.filePath,
+    ),
     line: params.content.slice(0, params.position).split("\n").length,
   };
 }
@@ -336,6 +385,7 @@ export function createCallMatcher(options: CallMatcherOptions): Matcher {
           position,
           matchedText,
           callee,
+          filePath,
           needsStructuredOutput: options.needsStructuredOutput,
           needsTools: options.needsTools,
         });

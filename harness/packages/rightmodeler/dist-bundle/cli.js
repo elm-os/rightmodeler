@@ -33199,10 +33199,30 @@ function argumentKeys(callText) {
   }).filter((key) => key !== void 0);
   return [...new Set(keys)].sort();
 }
-function extractModelId(text) {
-  const model = /\b(?:model|model_name)\s*[:=]\s*(?:[A-Za-z_$][\w$]*\s*\(\s*)?["']([A-Za-z0-9](?:[A-Za-z0-9._:/-]|\\\/)*)["']/i.exec(text);
-  if (model !== null)
-    return model[1].replaceAll("\\/", "/");
+function wrapperPassesModelId(name, literal2, content) {
+  if (literal2.includes("/"))
+    return true;
+  const id = name.replaceAll("$", "\\$");
+  const bare = (source) => !/^(?:[./~#]|@\/)/.test(source);
+  const imports = [
+    new RegExp(`\\bimport\\s*(?:type\\s+)?\\{[^}]*(?<![\\w$])${id}(?![\\w$])[^}]*\\}\\s*from\\s*["']([^"']+)["']`, "g"),
+    new RegExp(`\\bimport\\s+${id}\\s+from\\s*["']([^"']+)["']`, "g")
+  ];
+  if (imports.some((pattern) => [...content.matchAll(pattern)].some((match) => bare(match[1])))) {
+    return true;
+  }
+  return new RegExp(`(?<![\\w$])${id}\\s*=\\s*create[A-Z][\\w$]*\\s*\\(`).test(content);
+}
+function extractModelId(text, content, filePath) {
+  const model = /\b(?:model|model_name)\s*[:=]\s*(?:([A-Za-z_$][\w$]*)\s*\(\s*)?["']([A-Za-z0-9](?:[A-Za-z0-9._:/-]|\\\/)*)["']/i.exec(text);
+  if (model !== null) {
+    const literal2 = model[2].replaceAll("\\/", "/");
+    const wrapper = model[1];
+    if (wrapper === void 0 || filePath?.endsWith(".py") === true || wrapperPassesModelId(wrapper, literal2, content)) {
+      return literal2;
+    }
+    return void 0;
+  }
   const reference = /\b(?:model|model_name)\s*[:=]\s*([A-Za-z_$][\w$]*)(?![\w$])(?!\s*[.(\[])/i.exec(text);
   if (reference !== null)
     return reference[1];
@@ -33227,7 +33247,7 @@ function candidateFromText(params) {
     normalizedCallShape,
     needsTools: params.needsTools === true || keys.includes("tools"),
     needsStructuredOutput: params.needsStructuredOutput === true,
-    modelId: extractModelId(params.matchedText),
+    modelId: extractModelId(params.matchedText, params.content, params.filePath),
     line: params.content.slice(0, params.position).split("\n").length
   };
 }
@@ -33265,6 +33285,7 @@ function createCallMatcher(options) {
           position,
           matchedText,
           callee,
+          filePath,
           needsStructuredOutput: options.needsStructuredOutput,
           needsTools: options.needsTools
         });
@@ -33485,7 +33506,8 @@ function compileDeclarativeMatchers(inputs) {
               content,
               position,
               matchedText,
-              callee: calleeFromMatch(match[0], spec.slug)
+              callee: calleeFromMatch(match[0], spec.slug),
+              filePath
             }));
           }
         }
@@ -33843,20 +33865,6 @@ var callMatchers = [
     pattern: /\b(?<callee>[A-Za-z_$][\w$]*\.responses\.create)\s*\(/,
     fileAnchor: /(?:\bfrom\s*["']openai["']|\brequire\s*\(\s*["']openai["']\s*\))/,
     label: "OpenAI Responses API"
-  }),
-  createCallMatcher({
-    slug: "js-vercel-ai-tool-call",
-    description: "AI SDK tool definitions used by model calls",
-    noiseTier: "normal",
-    filePatterns: javascriptFiles,
-    examples: [
-      'import { tool } from "ai";\nconst weather = tool({ description: "Weather", inputSchema, execute })',
-      'import { dynamicTool } from "ai";\nconst lookup = dynamicTool({ description: "Lookup", execute })'
-    ],
-    pattern: /(?<![.\w$])(?<callee>(?:dynamicTool|tool))\s*\(/,
-    fileAnchor: /(?:\bfrom\s*["']ai["']|\brequire\s*\(\s*["']ai["']\s*\))/,
-    label: "AI SDK tool definition",
-    needsTools: true
   }),
   createCallMatcher({
     slug: "py-openai-responses",
@@ -34618,7 +34626,7 @@ function scanContent(normalizedPath, content, matchers, projectId3) {
       line: candidate.line,
       matcherSlug: candidate.slug
     },
-    family: candidate.slug,
+    family: candidate.traceKey ?? candidate.slug,
     replayMode: "single_shot",
     prefixProvenance: "unknown",
     riskTier: "normal",

@@ -518,4 +518,103 @@ describe("scan", () => {
       ]),
     ).toEqual([["src/a.ts", "js-ai-sdk-generate-text", 4, [6]]]);
   });
+
+  it("does not treat tool definitions as call sites", async () => {
+    const records = await scanSource(
+      [
+        'import { dynamicTool, generateText, tool } from "ai";',
+        "export const weather = tool({ description: 'Weather', inputSchema, execute });",
+        "export const lookup = dynamicTool({ description: 'Lookup', inputSchema, execute });",
+        "export async function answer(prompt) {",
+        '  return generateText({ model: "acme/large-1", prompt, tools: { weather, lookup } });',
+        "}",
+      ].join("\n"),
+    );
+
+    expect(
+      records.map(({ callSite }) => [callSite.line, callSite.matcherSlug]),
+    ).toEqual([[5, "js-ai-sdk-generate-text"]]);
+  });
+
+  it("names a keyed call site's family after its trace key", async () => {
+    const records = await scanSource(
+      [
+        'import { generateText } from "ai";',
+        "export async function summarize(prompt) {",
+        '  return generateText({ model: "acme/large-1", prompt, telemetry: { functionId: "summarize" } });',
+        "}",
+        "export async function triage(prompt) {",
+        '  return generateText({ model: "acme/large-1", prompt });',
+        "}",
+      ].join("\n"),
+    );
+
+    expect(records.map(({ family, traceKey }) => [family, traceKey])).toEqual([
+      ["summarize", "summarize"],
+      ["js-ai-sdk-generate-text", undefined],
+    ]);
+  });
+
+  describe("model ids passed through a wrapper", () => {
+    const sources = {
+      ai: 'import { generateText, pick } from "ai";',
+      "@ai-sdk/openai":
+        'import { generateText } from "ai";\nimport pick from "@ai-sdk/openai";',
+      "./x": 'import { generateText } from "ai";\nimport { pick } from "./x";',
+      "@/lib/x":
+        'import { generateText } from "ai";\nimport { pick } from "@/lib/x";',
+      "~/x": 'import { generateText } from "ai";\nimport { pick } from "~/x";',
+      "create*-bound":
+        'import { generateText } from "ai";\nimport { createGateway } from "@ai-sdk/gateway";\nconst pick = createGateway({ apiKey });',
+      unbound:
+        'import { generateText } from "ai";\nfunction pick(layer) {\n  return MODELS[layer];\n}',
+    } as const;
+    const passesThrough = new Set(["ai", "@ai-sdk/openai", "create*-bound"]);
+    const rows = Object.keys(sources).flatMap((source) =>
+      ["router", "acme/large-1", "gpt-4o"].map((literal) => ({
+        source: source as keyof typeof sources,
+        literal,
+        expected:
+          passesThrough.has(source) || literal.includes("/") ? literal : null,
+      })),
+    );
+
+    it("covers every callee source and literal", () => {
+      expect(rows).toHaveLength(21);
+    });
+
+    it.each(rows)(
+      "reads pick($literal) from $source as $expected",
+      async ({ source, literal, expected }) => {
+        const records = await scanSource(
+          [
+            sources[source],
+            "export async function answer(prompt) {",
+            `  return generateText({ model: pick("${literal}"), prompt });`,
+            "}",
+          ].join("\n"),
+        );
+
+        expect(records).toHaveLength(1);
+        expect(records[0]!.currentModel).toBe(expected);
+      },
+    );
+
+    it("keeps reading the wrapper argument in Python", async () => {
+      const root = await mkdtemp(join(tmpdir(), "rightmodeler-scanner-py-"));
+      temporaryDirectories.push(root);
+      await writeFile(
+        join(root, "app.py"),
+        [
+          "from openai import OpenAI",
+          "def answer(client, messages):",
+          '    return client.chat.completions.create(model=pick("router"), messages=messages)',
+        ].join("\n"),
+      );
+
+      const records = scan(root, createMatcherRegistry(), "p");
+      expect(records).toHaveLength(1);
+      expect(records[0]!.currentModel).toBe("router");
+    });
+  });
 });

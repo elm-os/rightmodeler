@@ -172,7 +172,7 @@ function scanContent(
         line: candidate.line,
         matcherSlug: candidate.slug,
       },
-      family: candidate.slug,
+      family: candidate.traceKey ?? candidate.slug,
       replayMode: "single_shot",
       prefixProvenance: "unknown",
       riskTier: "normal",

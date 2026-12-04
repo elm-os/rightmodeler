@@ -36,20 +36,6 @@ const callMatchers: Matcher[] = [
     label: "OpenAI Responses API",
   }),
   createCallMatcher({
-    slug: "js-vercel-ai-tool-call",
-    description: "AI SDK tool definitions used by model calls",
-    noiseTier: "normal",
-    filePatterns: javascriptFiles,
-    examples: [
-      'import { tool } from "ai";\nconst weather = tool({ description: "Weather", inputSchema, execute })',
-      'import { dynamicTool } from "ai";\nconst lookup = dynamicTool({ description: "Lookup", execute })',
-    ],
-    pattern: /(?<![.\w$])(?<callee>(?:dynamicTool|tool))\s*\(/,
-    fileAnchor: /(?:\bfrom\s*["']ai["']|\brequire\s*\(\s*["']ai["']\s*\))/,
-    label: "AI SDK tool definition",
-    needsTools: true,
-  }),
-  createCallMatcher({
     slug: "py-openai-responses",
     description: "OpenAI Python Responses API calls",
     noiseTier: "precise",
