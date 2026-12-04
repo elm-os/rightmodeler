@@ -130,9 +130,10 @@ Compare the version the CLI prints with the version this runbook is for:
 - The CLI is older: tell the user, and offer to run this version with
   `npx --yes rightmodeler@0.6.5` in place of the installed CLI. Until they agree, follow the
   installed CLI's help and shipped docs.
-- The CLI is newer: this copy of the skill is out of date, and the CLI says so with a
-  `skill_outdated` warning. Relay the warning and its reinstall command to the user, reinstall
-  only when the user says yes, and continue with the shipped docs.
+- The CLI is newer: this copy of the skill is out of date. When the CLI's major or minor
+  version is newer, the CLI says so with a `skill_outdated` warning. Relay the warning and
+  its reinstall command to the user, reinstall only when the user says yes, and continue
+  with the shipped docs.
 
 The shipped docs describe the version actually installed and take precedence over
 this runbook if versions differ. If `init --help` does not list `--route`, the installed
