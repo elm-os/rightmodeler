@@ -66,6 +66,9 @@ export const aiGatewayChatResponsePath = fileURLToPath(
 const aiSdkAppPath = fileURLToPath(
   new URL("../../../../fixtures/ai-sdk-app", import.meta.url),
 );
+const lookupTableAppPath = fileURLToPath(
+  new URL("../../../../fixtures/lookup-table-app", import.meta.url),
+);
 export const aiSdkLegacyTracesPath = fileURLToPath(
   new URL(
     "../../../../fixtures/traces/ai-sdk-v7-legacy.jsonl",
@@ -334,6 +337,17 @@ export async function aiSdkFixtureCopy(
   temporaryDirectories.push(root);
   const repo = join(root, "ai-sdk-app");
   await cp(aiSdkAppPath, repo, { recursive: true });
+  await initializeFixtureRepository(repo);
+  return { root, repo };
+}
+
+export async function lookupTableFixtureCopy(
+  label: string,
+): Promise<{ root: string; repo: string }> {
+  const root = await mkdtemp(join(tmpdir(), `rightmodeler-${label}-`));
+  temporaryDirectories.push(root);
+  const repo = join(root, "lookup-table-app");
+  await cp(lookupTableAppPath, repo, { recursive: true });
   await initializeFixtureRepository(repo);
   return { root, repo };
 }

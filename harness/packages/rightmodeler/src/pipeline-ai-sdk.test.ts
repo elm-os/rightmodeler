@@ -33,6 +33,7 @@ interface ShortlistArtifact {
 }
 
 interface ReconcileArtifact {
+  records: Array<{ stepId: string; currentModel: string | null }>;
   traceStepBindings: Array<{
     traceId: string;
     stepIndex: number;
@@ -300,6 +301,62 @@ describe("AI SDK call-site binding", () => {
     120_000,
   );
 
+  it("binds by functionId and fills the models when no call writes its model", async () => {
+    const lookupModel: Record<string, string> = {};
+    for (const file of [
+      "src/extract-stream.mjs",
+      "src/extract.mjs",
+      "src/summarize-stream.mjs",
+      "src/summarize.mjs",
+      "src/support-agent.mjs",
+      "src/triage.mjs",
+    ]) {
+      lookupModel[file] = (
+        await readFile(join(aiSdkAppPath, file), "utf8")
+      ).replace(/acme\("acme\/([a-z]+)-1"\)/g, "modelFor(LAYER.$1)");
+    }
+    const { root, repo } = await fixtureRepo("lookup-model", lookupModel);
+    const sites = scan(repo, createMatcherRegistry(), "project");
+    expect(sites.length).toBeGreaterThan(0);
+    expect(sites.every(({ currentModel }) => currentModel === null)).toBe(true);
+    const byPath = stepIdsByPath(repo);
+
+    const result = await shortlist(
+      root,
+      repo,
+      tracePath("ai-sdk-v7-legacy.jsonl"),
+    );
+
+    expect(result.reconcile.traceStepBindings.length).toBeGreaterThan(0);
+    expect(
+      result.reconcile.traceStepBindings.every(
+        ({ via }) => via === "trace_key",
+      ),
+    ).toBe(true);
+    const modelByStepId = new Map(
+      result.reconcile.records.map(({ stepId, currentModel }) => [
+        stepId,
+        currentModel,
+      ]),
+    );
+    expect(
+      Object.fromEntries(
+        [...byPath].map(([path, stepId]) => [path, modelByStepId.get(stepId)]),
+      ),
+    ).toEqual({
+      "src/extract-stream.mjs": "acme/large-1",
+      "src/extract.mjs": "acme/large-1",
+      "src/summarize-stream.mjs": "acme/large-1",
+      "src/summarize.mjs": "acme/large-1",
+      "src/support-agent.mjs": "acme/large-1",
+      "src/triage.mjs": "acme/max-1",
+    });
+    expect(familyPlan(result.shortlist, "triage")).toMatchObject({
+      binding: "trace_key",
+      stepIds: [byPath.get("src/triage.mjs")!],
+    });
+  }, 120_000);
+
   it("abstains an unkeyed family whose model several call sites share", async () => {
     const { root, repo } = await fixtureRepo("lend", {
       "src/zz-notes-a.mjs": notes("notesA", "acme/max-1"),
@@ -521,6 +578,67 @@ describe("AI SDK call-site binding", () => {
       code: "recorded_messages_not_replayable",
       message: expect.stringContaining("Family summarize: 6 of"),
     });
+  }, 120_000);
+
+  it("warns once per group of same-shape calls that no functionId tells apart", async () => {
+    const { root, repo } = await fixtureRepo("collapsed", {
+      "src/retry.mjs": [
+        'import { generateText } from "ai";',
+        'import { acme } from "./provider.mjs";',
+        "export async function retry(prompt) {",
+        "  try {",
+        '    return await generateText({ model: acme("acme/large-1"), prompt });',
+        "  } catch {",
+        '    await generateText({ model: acme("acme/large-1"), prompt });',
+        '    return generateText({ model: acme("acme/large-1"), prompt });',
+        "  }",
+        "}",
+        "export async function enrich(prompt) {",
+        "  return Promise.all([",
+        '    generateText({ model: acme("acme/large-1"), prompt, telemetry: { functionId: "summary" } }),',
+        '    generateText({ model: acme("acme/large-1"), prompt, telemetry: { functionId: "keywords" } }),',
+        "  ]);",
+        "}",
+        "",
+      ].join("\n"),
+    });
+    const warnings: Array<{ code: string; message: string }> = [];
+    const reporter = new Reporter("json", {
+      stdout: () => undefined,
+      stderr: (text) => {
+        for (const line of text.split("\n").filter(Boolean)) {
+          const value = JSON.parse(line) as {
+            event?: string;
+            code: string;
+            message: string;
+          };
+          if (value.event === "warning") warnings.push(value);
+        }
+      },
+    });
+
+    await runPipeline({
+      repo,
+      store: join(root, "store"),
+      through: "scan",
+      reporter,
+    });
+
+    expect(warnings.map(({ code, message }) => ({ code, message }))).toEqual([
+      {
+        code: "call_sites_collapsed",
+        message:
+          "src/retry.mjs lines 5, 7 and 8: 3 AI SDK generateText calls have the same shape and no distinct literal telemetry functionId, so they are scanned as one call site. Give each call its own literal telemetry functionId.",
+      },
+    ]);
+    const sites = scan(repo, createMatcherRegistry(), "project").filter(
+      ({ callSite }) => callSite.path === "src/retry.mjs",
+    );
+    expect(sites.map(({ traceKey }) => traceKey)).toEqual([
+      undefined,
+      "summary",
+      "keywords",
+    ]);
   }, 120_000);
 });
 

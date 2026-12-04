@@ -477,6 +477,7 @@ async function assertPackedDocumentation(
     "docs/github.md",
     "docs/modeb.md",
     "docs/model-routes.md",
+    "docs/reference-cases.md",
   ]);
 
   for (const markdownPath of markdownFiles) {

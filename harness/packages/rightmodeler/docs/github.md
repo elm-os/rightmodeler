@@ -68,6 +68,8 @@ Apply:
 - `detached_head`: the repository has no current branch to use as the pull request base.
 - `dirty_worktree`: a file the swap touches has uncommitted changes; commit or stash them before applying.
 - `stale_location`: a proposed swap no longer matches its scan-time file digest or no longer has one fresh source location.
+- `model_outside_call`: the call site was found, but its model is set outside the call (a lookup table, a helper or a variable), so `apply` cannot edit it; change the model identifier where it is defined.
+- `ambiguous_call_site`: the call site stands for several calls with the same shape, so the swap cannot be placed on one of them; give each call its own literal telemetry functionId, or move the calls into separate functions, and run `init` again.
 - `diff_lint_failed`: the proposed diff changes something other than model identifiers.
 - `formatter_blocked`: the repository's formatter changed content outside the proposed swap.
 - `host_conventions_unreadable`: one or more repository instructions could not be read unambiguously.

@@ -1,3 +1,5 @@
+import "../test-utils/hermetic-home.js";
+
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -1373,6 +1375,62 @@ describe("applySwaps", () => {
     ]);
     expect(githubWrites(harness.stub)).toEqual([]);
   });
+
+  it.each([
+    [
+      { reason: "model_outside_call", line: 4 },
+      {
+        code: "model_outside_call",
+        message: `The model for ${sourcePath}:4 is set outside the call (a lookup table, a helper or a variable), so rightmodeler cannot edit it. Change the model identifier where it is defined.`,
+        detail: { path: sourcePath, line: 4 },
+      },
+    ],
+    [
+      { reason: "ambiguous_call_site", line: 4, calls: 2 },
+      {
+        code: "ambiguous_call_site",
+        message: `The call site ${sourcePath}:4 stands for 2 calls with the same shape, so the swap cannot be placed on one of them. Give each call its own literal telemetry functionId, or move the calls into separate functions, and run init again.`,
+        detail: { path: sourcePath, line: 4, calls: 2 },
+      },
+    ],
+  ] as const)(
+    "refuses a swap the diff cannot place with %o",
+    async (failure, expected) => {
+      const harness = await createHarness();
+      vi.resetModules();
+      vi.doMock("./diff.js", async () => {
+        const actual =
+          await vi.importActual<typeof import("./diff.js")>("./diff.js");
+        return {
+          ...actual,
+          buildSwapDiff: () => [{ path: sourcePath, ...failure }],
+        };
+      });
+
+      let refused: ReturnType<typeof requireRefused>;
+      try {
+        const { applySwaps: applyWithFailedDiff } =
+          await import("./orchestrator.js");
+        refused = requireRefused(
+          await applyWithFailedDiff({
+            store: harness.store,
+            repoDir: harness.repoDir,
+            githubClient: harness.githubClient,
+            ...repository,
+            conventions: harness.conventions,
+            verdicts: [applyVerdict(harness)],
+            dryRun: false,
+          }),
+        );
+      } finally {
+        vi.doUnmock("./diff.js");
+        vi.resetModules();
+      }
+
+      expect(refused.reasons).toEqual([expected]);
+      expect(githubWrites(harness.stub)).toEqual([]);
+    },
+  );
 
   it("refuses gate (f) when the configured formatter changes an adjacent line", async () => {
     const harness = await createHarness();

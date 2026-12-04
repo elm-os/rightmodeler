@@ -381,4 +381,291 @@ describe("scan", () => {
       capabilityRequirements: ["structured_output"],
     });
   });
+
+  it("keeps same-shape calls that distinct functionIds tell apart and reports the rest", async () => {
+    const root = await mkdtemp(join(tmpdir(), "rightmodeler-scanner-same-"));
+    temporaryDirectories.push(root);
+    await mkdir(join(root, "src"));
+    await writeFile(
+      join(root, "src/a.ts"),
+      [
+        'import { generateText } from "ai";',
+        "export async function enrich(doc) {",
+        "  return Promise.all([",
+        '    generateText({ model, prompt: doc, telemetry: { functionId: "summary" } }),',
+        '    generateText({ model, prompt: doc, telemetry: { functionId: "keywords" } }),',
+        "  ]);",
+        "}",
+        "export async function retry(doc) {",
+        "  try {",
+        "    return await generateText({ model, prompt: doc });",
+        "  } catch {",
+        "    return generateText({ model, prompt: doc });",
+        "  }",
+        "}",
+      ].join("\n"),
+    );
+
+    const result = scanRepository(root, createMatcherRegistry(), "p");
+
+    expect(
+      result.records.map(({ callSite, traceKey }) => [callSite.line, traceKey]),
+    ).toEqual([
+      [4, "summary"],
+      [5, "keywords"],
+      [10, undefined],
+    ]);
+    expect(new Set(result.records.map(({ stepId }) => stepId)).size).toBe(3);
+    expect(
+      result.collapsed.map(({ path, kept, dropped }) => [
+        path,
+        kept.line,
+        dropped.map(({ line }) => line),
+      ]),
+    ).toEqual([["src/a.ts", 10, [12]]]);
+  });
+
+  it("finds a call with explicit type arguments under the stepId of the same call without them", async () => {
+    const root = await mkdtemp(join(tmpdir(), "rightmodeler-scanner-generic-"));
+    temporaryDirectories.push(root);
+    await mkdir(join(root, "src"));
+    const route = (typeArguments: string) =>
+      [
+        'import { streamText, tool } from "ai";',
+        "type TOOLS = typeof tools;",
+        "export async function POST(request: Request) {",
+        `  const result = streamText${typeArguments}({`,
+        '    model: "acme/large-1",',
+        "    system,",
+        "    messages,",
+        "    tools,",
+        '    telemetry: { functionId: "chat-agent" },',
+        "  });",
+        "  return result.toUIMessageStreamResponse();",
+        "}",
+      ].join("\n");
+    await writeFile(join(root, "src/generic.ts"), route("<TOOLS, never>"));
+    await writeFile(join(root, "src/plain.ts"), route(""));
+
+    const { records } = scanRepository(root, createMatcherRegistry(), "p");
+    expect(records.map(({ callSite }) => callSite.path)).toEqual([
+      "src/generic.ts",
+      "src/plain.ts",
+    ]);
+    const [generic, plain] = records;
+    expect(generic).toMatchObject({
+      callSite: { line: 4, matcherSlug: "js-ai-sdk-stream-text" },
+      currentModel: "acme/large-1",
+      traceKey: "chat-agent",
+      capabilityRequirements: ["tools"],
+    });
+    // Identity hashes the path, so compare it with the path held fixed.
+    await writeFile(join(root, "src/plain.ts"), route("<TOOLS, never>"));
+    const regeneric = scanRepository(
+      root,
+      createMatcherRegistry(),
+      "p",
+    ).records.find(({ callSite }) => callSite.path === "src/plain.ts")!;
+    expect(regeneric.stepId).toBe(plain!.stepId);
+  });
+
+  it("reports a collapsed group only for a matcher that reads a functionId", async () => {
+    const root = await mkdtemp(join(tmpdir(), "rightmodeler-scanner-advise-"));
+    temporaryDirectories.push(root);
+    await mkdir(join(root, "src"));
+    await writeFile(
+      join(root, "src/a.ts"),
+      [
+        'import { generateText } from "ai";',
+        "export async function retry(doc) {",
+        "  try {",
+        "    return await generateText({ model, prompt: doc });",
+        "  } catch {",
+        "    return generateText({ model, prompt: doc });",
+        "  }",
+        "}",
+      ].join("\n"),
+    );
+    await writeFile(
+      join(root, "src/graph.py"),
+      [
+        "def build_graph():",
+        "    builder = StateGraph(AppState)",
+        '    builder.add_node("classify", classify)',
+        '    builder.add_node("lookup", lookup)',
+        '    builder.add_node("answer", answer)',
+        "    return builder.compile()",
+      ].join("\n"),
+    );
+
+    const result = scanRepository(root, createMatcherRegistry(), "p");
+
+    expect(
+      result.records.map(({ callSite }) => [
+        callSite.path,
+        callSite.matcherSlug,
+      ]),
+    ).toEqual([
+      ["src/a.ts", "js-ai-sdk-generate-text"],
+      ["src/graph.py", "py-langgraph-node"],
+    ]);
+    expect(
+      result.collapsed.map(({ path, kept, dropped }) => [
+        path,
+        kept.slug,
+        kept.line,
+        dropped.map(({ line }) => line),
+      ]),
+    ).toEqual([["src/a.ts", "js-ai-sdk-generate-text", 4, [6]]]);
+  });
+
+  it("does not treat tool definitions as call sites", async () => {
+    const records = await scanSource(
+      [
+        'import { dynamicTool, generateText, tool } from "ai";',
+        "export const weather = tool({ description: 'Weather', inputSchema, execute });",
+        "export const lookup = dynamicTool({ description: 'Lookup', inputSchema, execute });",
+        "export async function answer(prompt) {",
+        '  return generateText({ model: "acme/large-1", prompt, tools: { weather, lookup } });',
+        "}",
+      ].join("\n"),
+    );
+
+    expect(
+      records.map(({ callSite }) => [callSite.line, callSite.matcherSlug]),
+    ).toEqual([[5, "js-ai-sdk-generate-text"]]);
+  });
+
+  it("names a keyed call site's family after its trace key", async () => {
+    const records = await scanSource(
+      [
+        'import { generateText } from "ai";',
+        "export async function summarize(prompt) {",
+        '  return generateText({ model: "acme/large-1", prompt, telemetry: { functionId: "summarize" } });',
+        "}",
+        "export async function triage(prompt) {",
+        '  return generateText({ model: "acme/large-1", prompt });',
+        "}",
+      ].join("\n"),
+    );
+
+    expect(records.map(({ family, traceKey }) => [family, traceKey])).toEqual([
+      ["summarize", "summarize"],
+      ["js-ai-sdk-generate-text", undefined],
+    ]);
+  });
+
+  describe("model ids passed through a wrapper", () => {
+    // Pins what the scanner reads for model: NAME("x") and neighbouring forms, so a change
+    // to these values is deliberate. A literal passed to any wrapper is read as the model id.
+    const rows = [
+      {
+        form: "esm package import, slashless id",
+        lines: [
+          'import { openai } from "@ai-sdk/openai";',
+          'export async function a(p) { return generateText({ model: openai("gpt-4o-mini"), prompt: p }); }',
+        ],
+        expected: "gpt-4o-mini",
+      },
+      {
+        form: "commonjs require destructure",
+        lines: [
+          'const { openai } = require("@ai-sdk/openai");',
+          'async function a(p) { return generateText({ model: openai("gpt-4o-mini"), prompt: p }); }',
+        ],
+        expected: "gpt-4o-mini",
+      },
+      {
+        form: "default plus named import",
+        lines: [
+          'import sdk, { openai } from "@ai-sdk/openai";',
+          'export async function a(p) { return generateText({ model: openai("gpt-4o-mini"), prompt: p }); }',
+        ],
+        expected: "gpt-4o-mini",
+      },
+      {
+        form: "provider re-exported from an app alias path",
+        lines: [
+          'import { openai } from "@/lib/ai";',
+          'export async function a(p) { return generateText({ model: openai("gpt-4o-mini"), prompt: p }); }',
+        ],
+        expected: "gpt-4o-mini",
+      },
+      {
+        form: "provider re-exported from a relative path, digitless id",
+        lines: [
+          'import { mistral } from "./providers";',
+          'export async function a(p) { return generateText({ model: mistral("mistral-large-latest"), prompt: p }); }',
+        ],
+        expected: "mistral-large-latest",
+      },
+      {
+        form: "same-file helper forwarding a real id",
+        lines: [
+          'import { openai } from "@ai-sdk/openai";',
+          "const model = (id) => openai(id);",
+          'export async function a(p) { return generateText({ model: model("gpt-4o-mini"), prompt: p }); }',
+        ],
+        expected: "gpt-4o-mini",
+      },
+      {
+        form: "app wrapper with a layer key (cross file)",
+        lines: [
+          'import { modelFor } from "@/lib/models";',
+          'export async function a(p) { return generateText({ model: modelFor("router"), prompt: p }); }',
+        ],
+        expected: "router",
+      },
+      {
+        form: "app wrapper with a layer key (same file)",
+        lines: [
+          "function modelFor(layer) { return TABLE[layer]; }",
+          'export async function a(p) { return generateText({ model: modelFor("router"), prompt: p }); }',
+        ],
+        expected: "router",
+      },
+      {
+        form: "wrapper with a non-literal argument",
+        lines: [
+          'import { modelFor } from "@/lib/models";',
+          "export async function a(p, layer) { return generateText({ model: modelFor(layer), prompt: p }); }",
+        ],
+        expected: null,
+      },
+      {
+        form: "lookup table member",
+        lines: [
+          'import { gateway } from "ai";',
+          "export async function a(p, layer) { return generateText({ model: gateway(MODELS[layer]), prompt: p }); }",
+        ],
+        expected: null,
+      },
+    ];
+
+    it.each(rows)("reads $form as $expected", async ({ lines, expected }) => {
+      const records = await scanSource(
+        ['import { generateText } from "ai";', ...lines].join("\n"),
+      );
+
+      expect(records).toHaveLength(1);
+      expect(records[0]!.currentModel).toBe(expected);
+    });
+
+    it("reads the wrapper argument in Python too", async () => {
+      const root = await mkdtemp(join(tmpdir(), "rightmodeler-scanner-py-"));
+      temporaryDirectories.push(root);
+      await writeFile(
+        join(root, "app.py"),
+        [
+          "from openai import OpenAI",
+          "def answer(client, messages):",
+          '    return client.chat.completions.create(model=pick("router"), messages=messages)',
+        ].join("\n"),
+      );
+
+      const records = scan(root, createMatcherRegistry(), "p");
+      expect(records).toHaveLength(1);
+      expect(records[0]!.currentModel).toBe("router");
+    });
+  });
 });

@@ -53,7 +53,6 @@ const fixtures = [
     expected: [
       ["app/actions.ts", "js-ai-sdk-generate-text"],
       ["app/api/chat/route.ts", "js-ai-sdk-stream-text"],
-      ["lib/ai/tools/weather.ts", "js-vercel-ai-tool-call"],
     ],
     redHerrings: ["tests/chat.mock.ts"],
     coverage: true,
@@ -119,7 +118,7 @@ describe("representative open-source repository scans", () => {
     });
   }
 
-  it("keeps a new matcher identity stable when lines move", async () => {
+  it("keeps a matcher identity stable when lines move", async () => {
     const root = await mkdtemp(join(tmpdir(), "rightmodeler-real-repo-"));
     temporaryDirectories.push(root);
     await cp(join(fixtureRoot, "vercel-ai-chatbot"), root, {
@@ -127,13 +126,13 @@ describe("representative open-source repository scans", () => {
     });
     const registry = createMatcherRegistry();
     const before = scan(root, registry, "identity-project").find(
-      ({ callSite }) => callSite.matcherSlug === "js-vercel-ai-tool-call",
+      ({ callSite }) => callSite.matcherSlug === "js-ai-sdk-stream-text",
     )!;
-    const filePath = join(root, "lib/ai/tools/weather.ts");
+    const filePath = join(root, "app/api/chat/route.ts");
     const content = await readFile(filePath, "utf8");
     await writeFile(filePath, `\n${content}`);
     const after = scan(root, registry, "identity-project").find(
-      ({ callSite }) => callSite.matcherSlug === "js-vercel-ai-tool-call",
+      ({ callSite }) => callSite.matcherSlug === "js-ai-sdk-stream-text",
     )!;
 
     expect(after.callSite.line).toBe(before.callSite.line + 1);

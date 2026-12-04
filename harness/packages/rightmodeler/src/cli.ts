@@ -76,6 +76,7 @@ import {
 import { DEFAULT_PLAN_PRICE_LIST, type RouteKind } from "./routes.js";
 import { version } from "./version.js";
 import { docNames, readDoc } from "./cli-docs.js";
+import { warnStaleSkills } from "./skill-check.js";
 
 interface GlobalOptions {
   repo: string;
@@ -269,6 +270,12 @@ export function createProgram(
     command.action(async () => {
       const global = command.optsWithGlobals<GlobalOptions>();
       const reporter = new Reporter(global.output, io);
+      await warnStaleSkills(reporter, {
+        repo: resolve(global.repo),
+        homeDir: runtime.homeDir,
+        env: runtime.env,
+        cliVersion: version,
+      });
       try {
         code = await action(reporter, global);
       } catch (error) {

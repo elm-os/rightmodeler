@@ -17,7 +17,7 @@ your plan, and its safeguards.
 
 Supported trace sources are OTel GenAI, AI SDK telemetry, OpenAI JSONL,
 Langfuse, Braintrust, LangSmith, OpenInference, Helicone, Bifrost, W&B Weave,
-Claude Code, and Codex.
+Crucible, Claude Code, and Codex.
 
 ## Start with automatic discovery
 
@@ -57,7 +57,7 @@ npx rightmodeler init --through corpus --traces /path/to/traces.json --output js
 
 `--traces` accepts a single file or a directory. A directory is read non-recursively as its `.json`, `.jsonl` and `.jsonl.zst` files in name order; every file must use the same trace format.
 
-Each family is replayed only against the call sites its own traces came from. Traced cases that cannot be tied to one such call site, because several call sites use the traced model or none matches it, are left out of the replay sample with a `family_cases_left_out` warning. A family with no case left abstains before any spend with `ambiguous_call_site_binding` or `unmatched_call_site_binding`. The AI SDK telemetry `functionId` (see below) is the way to tie an AI SDK call site to its family.
+Each family is replayed only against the call sites its own traces came from. Traced cases that cannot be tied to one such call site, because several call sites use the traced model or none matches it, are left out of the replay sample with a `family_cases_left_out` warning. A family with no case left abstains before any spend with `ambiguous_call_site_binding` or `unmatched_call_site_binding`. The AI SDK telemetry `functionId` (see below) is the way to tie an AI SDK call site to its family. Two AI SDK calls with the same shape in one function and no distinct literal `functionId` are scanned as one call site, and the scan warns with `call_sites_collapsed`, naming the file and lines; give each call its own literal `functionId`.
 
 ## AI SDK telemetry
 
@@ -66,7 +66,7 @@ The AI SDK emits telemetry in two dialects, and rightmodeler reads both:
 - The `ai.*` dialect comes from AI SDK 5 and 6 with `experimental_telemetry: { isEnabled: true }` on each call, and from AI SDK 7 with `registerTelemetry(new LegacyOpenTelemetry())`. The AI SDK reader reads it.
 - The GenAI semantic conventions dialect comes from AI SDK 7 with `registerTelemetry(new OpenTelemetry())`. The OTel GenAI reader reads it and treats the agent, step and tool spans as structure, so each model call counts once.
 
-`registerTelemetry` comes from `ai`; `LegacyOpenTelemetry` and `OpenTelemetry` come from `@ai-sdk/otel`. Register only one of them: an export that holds both dialects is ambiguous. Keep `recordInputs` and `recordOutputs` on, which is the default, because a model call without its prompt or output cannot become a corpus case. Set a string-literal `functionId` on every call (`telemetry: { functionId: "summarize" }` in AI SDK 7, `experimental_telemetry: { isEnabled: true, functionId: "summarize" }` before it); it becomes the call's family.
+`registerTelemetry` comes from `ai`; `LegacyOpenTelemetry` and `OpenTelemetry` come from `@ai-sdk/otel`. Register only one of them: an export that holds both dialects is ambiguous. Keep `recordInputs` and `recordOutputs` on, which is the default, because a model call without its prompt or output cannot become a corpus case. If your app turns them off on purpose, write reference cases instead (`npx rightmodeler docs reference-cases`). Set a string-literal `functionId` on every call (`telemetry: { functionId: "summarize" }` in AI SDK 7, `experimental_telemetry: { isEnabled: true, functionId: "summarize" }` before it); it becomes the call's family.
 
 The scanner records that `functionId` on the call site, and a family binds to exactly the call sites whose `functionId` equals its name: its evidence and any swap stay on those call sites, and no other family borrows them. Two call sites that do the same job may share one `functionId`. A family bound to a single call site can still be recommended. The `functionId` must be a string literal in the call; a variable or a template literal is not read, and the call site then binds by model id only. Replay cannot run a call site that needs tools or structured output: its cases are left out of the family's replay sample with a `family_cases_left_out` warning, and a family whose traced cases all come from such call sites abstains with `bound_call_sites_not_replayable` before any spend.
 
@@ -256,6 +256,10 @@ Read the generated [command reference](commands.md), the [evaluator guide](evalu
 To open the draft pull request and keep it reconciled, read the [GitHub guide](github.md).
 
 Run `rightmodeler docs <name>` to print any of these documents from the installed package.
+
+## Keep the skill current
+
+When you drive rightmodeler from a coding agent, every command checks the installed copies of the skill first. A copy that is older than the CLI, has no version marker, or is left from the retired Python engine gives a `skill_outdated` warning that names its folder and the command that reinstalls it: `npx skills add elm-os/rightmodeler --skill rightmodeler` from the repository for a copy in the repository, and the same command with `--global` for a copy in your home folder. The warning does not change the exit code. A reinstall for one agent does not touch the folder of another agent, so delete a leftover copy you no longer use, for example `.claude/skills/rightmodeler` after you reinstalled for `.agents`.
 
 ## Windows
 

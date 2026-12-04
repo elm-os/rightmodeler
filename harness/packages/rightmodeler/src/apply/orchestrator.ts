@@ -199,6 +199,8 @@ export type ApplyRefusalCode =
   | "detached_head"
   | "dirty_worktree"
   | "stale_location"
+  | "model_outside_call"
+  | "ambiguous_call_site"
   | "diff_lint_failed"
   | "formatter_blocked"
   | "host_conventions_unreadable"
@@ -1166,19 +1168,44 @@ export async function applySwaps({
     }
   }
   const diffResults = buildSwapDiff({ repoDir, projectId, swaps, sources });
-  const stale = diffResults.flatMap((result) =>
-    "reason" in result ? [result.path] : [],
+  const failures = diffResults.flatMap((result) =>
+    "reason" in result ? [result] : [],
   );
+  const stale = failures.flatMap((failure) =>
+    failure.reason === "stale_location" ? [failure.path] : [],
+  );
+  const reasons: ApplyRefusal[] = [];
   if (
     selected.some(({ swaps: familySwaps }) => familySwaps.length === 0) ||
     stale.length > 0
   ) {
-    return refusal(
-      "stale_location",
-      "At least one proposed swap no longer has one fresh source location.",
-      { paths: stale },
-    );
+    reasons.push({
+      code: "stale_location",
+      message:
+        "At least one proposed swap no longer has one fresh source location.",
+      detail: { paths: stale },
+    });
   }
+  for (const failure of failures) {
+    if (failure.reason === "model_outside_call") {
+      reasons.push({
+        code: failure.reason,
+        message: `The model for ${failure.path}:${failure.line} is set outside the call (a lookup table, a helper or a variable), so rightmodeler cannot edit it. Change the model identifier where it is defined.`,
+        detail: { path: failure.path, line: failure.line },
+      });
+    } else if (failure.reason === "ambiguous_call_site") {
+      reasons.push({
+        code: failure.reason,
+        message: `The call site ${failure.path}:${failure.line} stands for ${failure.calls} calls with the same shape, so the swap cannot be placed on one of them. Give each call its own literal telemetry functionId, or move the calls into separate functions, and run init again.`,
+        detail: {
+          path: failure.path,
+          line: failure.line,
+          calls: failure.calls,
+        },
+      });
+    }
+  }
+  if (reasons.length > 0) return { status: "refused", reasons };
   const files = diffResults as SwapDiffFile[];
 
   const lint = lintSwapDiff({ files: lintFiles(files) });

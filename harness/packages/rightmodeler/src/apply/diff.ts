@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { computeStepId, type StepRecord } from "@rightmodeler/core";
+import type { StepRecord } from "@rightmodeler/core";
 import {
+  callOpenParen,
   createMatcherRegistry,
+  identifyCandidates,
   type CandidateMatch,
 } from "@rightmodeler/scanner";
 
@@ -32,10 +34,19 @@ export interface SwapDiffFile {
   readonly hunks: readonly SwapDiffHunk[];
 }
 
-export interface SwapDiffFailure {
-  readonly path: string;
-  readonly reason: "stale_location";
-}
+export type SwapDiffFailure =
+  | { readonly path: string; readonly reason: "stale_location" }
+  | {
+      readonly path: string;
+      readonly reason: "model_outside_call";
+      readonly line: number;
+    }
+  | {
+      readonly path: string;
+      readonly reason: "ambiguous_call_site";
+      readonly line: number;
+      readonly calls: number;
+    };
 
 export type SwapDiffResult = SwapDiffFile | SwapDiffFailure;
 
@@ -80,10 +91,8 @@ function lineText(content: string, line: number): string {
     .replace(/\r$/, "");
 }
 
-function callEnd(content: string, start: number): number {
+function callEnd(content: string, open: number): number {
   const searchable = scanSource(content).mask;
-  const open = searchable.indexOf("(", start);
-  if (open === -1) return -1;
   let depth = 0;
   for (let index = open; index < searchable.length; index += 1) {
     const character = searchable[index]!;
@@ -220,14 +229,7 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function constantSpans(
-  content: string,
-  identifier: string,
-  expectedValue: string,
-  callOffset: number,
-  isPython: boolean,
-): ValueSpan[] | null {
-  const masked = scanSource(content).mask;
+function bindingCount(masked: string, identifier: string): number {
   const escapedIdentifier = escapeRegExp(identifier);
   const bindingPatterns = [
     new RegExp(`\\b(?:const|let|var)\\s+${escapedIdentifier}\\b`, "g"),
@@ -237,10 +239,21 @@ function constantSpans(
       new RegExp(`^\\s*${escapedIdentifier}(?:\\s*:\\s*[^=\\n]+)?\\s*=`, "gm"),
     );
   }
-  const bindingCount = bindingPatterns.reduce(
+  return bindingPatterns.reduce(
     (count, pattern) => count + [...masked.matchAll(pattern)].length,
     0,
   );
+}
+
+function constantSpans(
+  content: string,
+  identifier: string,
+  expectedValue: string,
+  callOffset: number,
+  isPython: boolean,
+): ValueSpan[] | null {
+  const masked = scanSource(content).mask;
+  const escapedIdentifier = escapeRegExp(identifier);
   const parameterLists = [
     ...masked.matchAll(/\b(?:async\s+)?(?:function|def)\b[^\n(]*\(([^)]*)\)/g),
     ...masked.matchAll(/\(([^()]*)\)\s*(?:=>|\{)/g),
@@ -251,7 +264,7 @@ function constantSpans(
     ...masked.matchAll(new RegExp(`\\b${escapedIdentifier}\\b`, "g")),
   ];
   if (
-    bindingCount !== 1 ||
+    bindingCount(masked, identifier) !== 1 ||
     identifierUses.length !== 2 ||
     parameterLists.some((match) => identifierPattern.test(match[1] ?? "")) ||
     new RegExp(`\\b${escapedIdentifier}\\b\\s*=>`).test(masked)
@@ -307,7 +320,7 @@ function locateReplacement(
   content: string,
   candidate: CandidateMatch,
   request: SwapRequest,
-): Replacement | null {
+): Replacement | "model_outside_call" | null {
   if (
     request.fromModel.length === 0 ||
     request.toModel.length === 0 ||
@@ -352,22 +365,34 @@ function locateReplacement(
         ["model", "model_name"].includes(key),
       )
     ) {
-      return null;
+      return candidate.modelId === undefined ? "model_outside_call" : null;
     }
     const lineEnd = content.indexOf("\n", start);
     const maskedLine = scanSource(
       content.slice(start, lineEnd === -1 ? content.length : lineEnd),
     ).mask;
     const calleePattern = new RegExp(
-      `\\b${escapeRegExp(candidate.normalizedCallShape.callee)}\\s*\\(`,
+      `\\b${escapeRegExp(candidate.normalizedCallShape.callee)}\\s*[(<]`,
       "g",
     );
-    const callStarts = [...maskedLine.matchAll(calleePattern)];
+    // The opening parenthesis comes after any type arguments. A callee name in a type
+    // position, as in `const llm: ChatOpenAI<Opts> = new ChatOpenAI(...)`, is not a call.
+    const masked = scanSource(content).mask;
+    const callStarts = [...maskedLine.matchAll(calleePattern)].flatMap(
+      (match) => {
+        const calleeStart = start + match.index;
+        const open = callOpenParen(
+          masked,
+          calleeStart + candidate.normalizedCallShape.callee.length,
+        );
+        return open === undefined ? [] : [{ calleeStart, open }];
+      },
+    );
     if (callStarts.length !== 1) return null;
-    const calleeStart = start + callStarts[0]!.index;
-    const end = calleeStart === -1 ? -1 : callEnd(content, calleeStart);
-    if (calleeStart === -1 || end === -1) return null;
-    const callSpans = topLevelModelSpans(content, calleeStart, end);
+    const { calleeStart, open } = callStarts[0]!;
+    const end = callEnd(content, open);
+    if (end === -1) return null;
+    const callSpans = topLevelModelSpans(content, open, end);
     if (callSpans === null) return null;
     spans = callSpans;
     callOffset = calleeStart;
@@ -385,6 +410,18 @@ function locateReplacement(
     return { ...direct[0]!, from: request.fromModel, to: request.toModel };
   }
   if (direct.length > 1) return null;
+
+  // No string literal in the call and no binding in this file: the model comes from a
+  // lookup table, a helper, a parameter or an import, which the swap cannot edit here.
+  if (
+    callOffset !== null &&
+    !spans.some(({ start }) => ['"', "'"].includes(content[start - 1] ?? "")) &&
+    (candidate.modelId === undefined ||
+      (/^[A-Za-z_$][\w$]*$/.test(candidate.modelId) &&
+        bindingCount(scanSource(content).mask, candidate.modelId) === 0))
+  ) {
+    return "model_outside_call";
+  }
 
   if (
     candidate.modelId === undefined ||
@@ -414,22 +451,29 @@ function freshCandidate(
   path: string,
   stepRecord: StepRecord,
   projectId: string,
-): CandidateMatch | null {
+): { readonly candidate: CandidateMatch; readonly calls: number } | null {
   const matcher = createMatcherRegistry().getBySlug(
     stepRecord.callSite.matcherSlug,
   );
   if (matcher === undefined) return null;
   const normalizedContent = content.replaceAll("\r\n", "\n");
-  const candidates = matcher.match(normalizedContent, path).filter(
-    (candidate) =>
-      computeStepId({
-        projectId,
-        normalizedPath: path,
-        enclosingSymbolPath: candidate.enclosingSymbolPath,
-        normalizedCallShape: candidate.normalizedCallShape,
-      }) === stepRecord.stepId,
+  const { identified, collapsed } = identifyCandidates(
+    matcher.match(normalizedContent, path),
+    { projectId, normalizedPath: path },
   );
-  return candidates.length === 1 ? candidates[0]! : null;
+  const candidates = identified.filter(
+    ({ stepId }) => stepId === stepRecord.stepId,
+  );
+  if (candidates.length !== 1) return null;
+  const candidate = candidates[0]!.candidate;
+  return {
+    candidate,
+    calls:
+      1 +
+      collapsed
+        .filter(({ kept }) => kept === candidate)
+        .reduce((count, { dropped }) => count + dropped.length, 0),
+  };
 }
 
 export function buildSwapDiff({
@@ -462,15 +506,30 @@ export function buildSwapDiff({
 
     const replacements: Replacement[] = [];
     let stale = false;
+    let failure: SwapDiffFailure | undefined;
     for (const swap of fileSwaps) {
-      const candidate = freshCandidate(
-        before,
-        path,
-        swap.stepRecord,
-        projectId,
-      );
-      const replacement =
-        candidate === null ? null : locateReplacement(before, candidate, swap);
+      const fresh = freshCandidate(before, path, swap.stepRecord, projectId);
+      if (fresh === null) {
+        stale = true;
+        break;
+      }
+      const { candidate, calls } = fresh;
+      // A call site that stands for several identical calls cannot take the swap on one
+      // of them without leaving the others on the old model.
+      if (calls > 1) {
+        failure = {
+          path,
+          reason: "ambiguous_call_site",
+          line: candidate.line,
+          calls,
+        };
+        break;
+      }
+      const replacement = locateReplacement(before, candidate, swap);
+      if (replacement === "model_outside_call") {
+        failure = { path, reason: replacement, line: candidate.line };
+        break;
+      }
       if (replacement === null) {
         stale = true;
         break;
@@ -489,6 +548,10 @@ export function buildSwapDiff({
       if (duplicate === undefined) replacements.push(replacement);
     }
 
+    if (failure !== undefined) {
+      results.push(failure);
+      continue;
+    }
     replacements.sort((left, right) => left.start - right.start);
     if (
       stale ||

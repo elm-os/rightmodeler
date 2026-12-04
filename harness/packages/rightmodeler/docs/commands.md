@@ -840,7 +840,7 @@ print documentation packaged with this CLI
 Arguments:
   name        packaged document name (choices: "commands", "evaluators",
               "exit-codes", "gateways", "getting-started", "github",
-              "github-actions", "modeb", "model-routes")
+              "github-actions", "modeb", "model-routes", "reference-cases")
 
 Options:
   -h, --help  display help for command

@@ -6418,7 +6418,7 @@ var require_compile = __commonJS({
       const schOrFunc = root.refs[ref];
       if (schOrFunc)
         return schOrFunc;
-      let _sch = resolve15.call(this, root, ref);
+      let _sch = resolve16.call(this, root, ref);
       if (_sch === void 0) {
         const schema = (_a3 = root.localRefs) === null || _a3 === void 0 ? void 0 : _a3[ref];
         const { schemaId } = this.opts;
@@ -6445,7 +6445,7 @@ var require_compile = __commonJS({
     function sameSchemaEnv(s1, s2) {
       return s1.schema === s2.schema && s1.root === s2.root && s1.baseId === s2.baseId;
     }
-    function resolve15(root, ref) {
+    function resolve16(root, ref) {
       let sch;
       while (typeof (sch = this.refs[ref]) == "string")
         ref = sch;
@@ -7076,7 +7076,7 @@ var require_fast_uri = __commonJS({
       }
       return uri;
     }
-    function resolve15(baseURI, relativeURI, options) {
+    function resolve16(baseURI, relativeURI, options) {
       const schemelessOptions = options ? Object.assign({ scheme: "null" }, options) : { scheme: "null" };
       const resolved = resolveComponent(parse3(baseURI, schemelessOptions), parse3(relativeURI, schemelessOptions), schemelessOptions, true);
       schemelessOptions.skipEscape = true;
@@ -7340,7 +7340,7 @@ var require_fast_uri = __commonJS({
     var fastUri = {
       SCHEMES,
       normalize,
-      resolve: resolve15,
+      resolve: resolve16,
       resolveComponent,
       equal,
       serialize,
@@ -10591,7 +10591,7 @@ var require__ = __commonJS({
 import { spawn as spawn2 } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { homedir as homedir3 } from "node:os";
-import { basename as basename6, join as join21, resolve as resolve14 } from "node:path";
+import { basename as basename6, join as join22, resolve as resolve15 } from "node:path";
 import { Writable } from "node:stream";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
@@ -25423,7 +25423,9 @@ function computeStepId(input) {
     projectId: input.projectId,
     normalizedPath: input.normalizedPath,
     enclosingSymbolPath: input.enclosingSymbolPath,
-    normalizedCallShape: input.normalizedCallShape
+    normalizedCallShape: input.normalizedCallShape,
+    // Omitted when undefined so that every existing stepId keeps its hash.
+    ...input.traceKey === void 0 ? {} : { traceKey: input.traceKey }
   });
 }
 function computeEvidenceQuestionId(input) {
@@ -26055,7 +26057,7 @@ async function reserveWhenFree(budget, input, inFlight) {
         if (refunds.length > 0) {
           await Promise.race(refunds);
         } else {
-          await new Promise((resolve15) => setTimeout(resolve15, retryMs));
+          await new Promise((resolve16) => setTimeout(resolve16, retryMs));
           retryMs = Math.min(retryMs * 2, RESERVATION_RETRY_CAP_MS);
         }
         continue;
@@ -26481,10 +26483,10 @@ var AdaptiveLimiter = class {
       this.active += 1;
       return Promise.resolve(this.sequence++);
     }
-    return new Promise((resolve15) => {
+    return new Promise((resolve16) => {
       this.waiters.push(() => {
         this.active += 1;
-        resolve15(this.sequence++);
+        resolve16(this.sequence++);
       });
     });
   }
@@ -26572,7 +26574,7 @@ function retryDelay(response, attempt) {
   return backoffDelay(attempt);
 }
 function sleep(milliseconds) {
-  return new Promise((resolve15) => setTimeout(resolve15, milliseconds));
+  return new Promise((resolve16) => setTimeout(resolve16, milliseconds));
 }
 function isRetryable(status) {
   return status === 408 || status === 409 || status === 429 || status >= 500;
@@ -27191,7 +27193,7 @@ function runner(command, env, installRemedy) {
   return async (args, options) => {
     const cwd = options.cwd ?? await mkdtemp(join3(tmpdir(), "rightmodeler-plan-"));
     try {
-      return await new Promise((resolve15, reject) => {
+      return await new Promise((resolve16, reject) => {
         let child;
         try {
           const launch = resolveCommand(command, env);
@@ -27269,7 +27271,7 @@ function runner(command, env, installRemedy) {
             reject(new ProviderRequestError(`${command} printed more than 32 MiB`));
             return;
           }
-          resolve15({
+          resolve16({
             code,
             stdout,
             stderr: stderr.slice(0, 500),
@@ -29905,7 +29907,7 @@ function createDockerExecutor(options) {
           return;
         if (attempt === 3)
           break;
-        await new Promise((resolve15) => setTimeout(resolve15, 1e3));
+        await new Promise((resolve16) => setTimeout(resolve16, 1e3));
       }
     }
     await runDocker(["rm", "--force", handle]).catch(() => void 0);
@@ -30728,8 +30730,8 @@ async function replayModeA(input) {
             throw retirement.reason;
           }
           let resolveRefund = () => void 0;
-          const refundComplete = new Promise((resolve15) => {
-            resolveRefund = resolve15;
+          const refundComplete = new Promise((resolve16) => {
+            resolveRefund = resolve16;
           });
           activeRefunds.add(refundComplete);
           try {
@@ -30987,8 +30989,8 @@ async function replayModeA(input) {
       throw error51;
     }
     let resolveRefund = () => void 0;
-    const refundComplete = new Promise((resolve15) => {
-      resolveRefund = resolve15;
+    const refundComplete = new Promise((resolve16) => {
+      resolveRefund = resolve16;
     });
     activeRefunds.add(refundComplete);
     let heartbeatFailure;
@@ -31209,8 +31211,8 @@ async function replayPreferences(input) {
             throw error51;
           }
           let resolveRefund = () => void 0;
-          const refundComplete = new Promise((resolve15) => {
-            resolveRefund = resolve15;
+          const refundComplete = new Promise((resolve16) => {
+            resolveRefund = resolve16;
           });
           activeRefunds.add(refundComplete);
           try {
@@ -31375,8 +31377,8 @@ function redactCredential(body, credential) {
   return Buffer.from(body.toString("utf8").split(credential).join("[REDACTED]"), "utf8");
 }
 function close(server) {
-  return new Promise((resolve15, reject) => {
-    server.close((error51) => error51 === void 0 ? resolve15() : reject(error51));
+  return new Promise((resolve16, reject) => {
+    server.close((error51) => error51 === void 0 ? resolve16() : reject(error51));
   });
 }
 function defaultEgressHost(platform) {
@@ -31447,9 +31449,9 @@ async function startEgressListener(options) {
     incoming.pipe(upstream);
   });
   const hostname5 = options.hostname ?? defaultEgressHost(process.platform);
-  await new Promise((resolve15, reject) => {
+  await new Promise((resolve16, reject) => {
     server.once("error", reject);
-    server.listen(options.port ?? 0, hostname5, resolve15);
+    server.listen(options.port ?? 0, hostname5, resolve16);
   });
   const address = server.address();
   return {
@@ -31625,11 +31627,11 @@ function stepPricing(steps, policy, catalog) {
   return reachable;
 }
 function createWaiter() {
-  let resolve15 = () => void 0;
+  let resolve16 = () => void 0;
   const promise2 = new Promise((done) => {
-    resolve15 = done;
+    resolve16 = done;
   });
-  return { promise: promise2, resolve: resolve15 };
+  return { promise: promise2, resolve: resolve16 };
 }
 async function reserveCase(input, activeRefunds, worstCaseUsd) {
   for (; ; ) {
@@ -31737,7 +31739,7 @@ async function waitForExit(executor, handle, timeoutMs) {
     if (Date.now() >= deadline) {
       throw new Error(`Container ${handle} did not exit within ${timeoutMs + EXIT_GRACE_MS} ms`);
     }
-    await new Promise((resolve15) => setTimeout(resolve15, EXIT_POLL_INTERVAL_MS));
+    await new Promise((resolve16) => setTimeout(resolve16, EXIT_POLL_INTERVAL_MS));
   }
 }
 function textFiles(collected) {
@@ -32782,8 +32784,8 @@ async function assessExecution(input, recordedCase, execution, key, existing) {
           pricing: input.modeB.judge.pricing
         }, judgeRefunds);
         let resolveRefund = () => void 0;
-        const refundComplete = new Promise((resolve15) => {
-          resolveRefund = resolve15;
+        const refundComplete = new Promise((resolve16) => {
+          resolveRefund = resolve16;
         });
         judgeRefunds.add(refundComplete);
         try {
@@ -33404,6 +33406,48 @@ function extractCallText(content, position) {
   }
   return content.slice(position, position + 240);
 }
+var closers = {
+  ")": "(",
+  "]": "[",
+  "}": "{",
+  ">": "<"
+};
+function callOpenParen(masked, from) {
+  const skip = (index) => {
+    while (/\s/.test(masked[index] ?? ""))
+      index += 1;
+    return index;
+  };
+  const start = skip(from);
+  if (masked[start] === "(")
+    return start;
+  if (masked[start] !== "<")
+    return void 0;
+  const stack = [];
+  let brackets = 0;
+  for (let index = start; index < masked.length; index += 1) {
+    if (index - start >= 4096)
+      return void 0;
+    const character = masked[index];
+    if ("<([{".includes(character)) {
+      stack.push(character);
+      if (character !== "<")
+        brackets += 1;
+    } else if (")]}".includes(character) || character === ">" && masked[index - 1] !== "=") {
+      if (stack.pop() !== closers[character])
+        return void 0;
+      if (character !== ">")
+        brackets -= 1;
+      else if (stack.length === 0) {
+        const open2 = skip(index + 1);
+        return masked[open2] === "(" ? open2 : void 0;
+      }
+    } else if (character === ";" && brackets === 0) {
+      return void 0;
+    }
+  }
+  return void 0;
+}
 function splitTopLevel(value) {
   const parts = [];
   let start = 0;
@@ -33527,8 +33571,17 @@ function createCallMatcher(options) {
       const matches = [];
       for (const match of searchable.matchAll(pattern)) {
         const position = match.index;
-        const matchedText = extractCallText(content, position);
         const callee = match.groups?.callee ?? match[0].replace(/\s*\($/, "");
+        let matchedText = extractCallText(content, position);
+        let generic = false;
+        if (options.typeArguments === true) {
+          const open2 = callOpenParen(searchable, position + match[0].length);
+          if (open2 === void 0)
+            continue;
+          generic = searchable[position + match[0].length] === "<";
+          if (generic)
+            matchedText = callee + extractCallText(content, open2);
+        }
         const candidate = candidateFromText({
           slug: options.slug,
           label: options.label,
@@ -33539,7 +33592,8 @@ function createCallMatcher(options) {
           needsStructuredOutput: options.needsStructuredOutput,
           needsTools: options.needsTools
         });
-        matches.push(options.refine?.(candidate, matchedText) ?? candidate);
+        const refined = options.refine?.(candidate, matchedText) ?? candidate;
+        matches.push(generic ? { ...refined, extension: true } : refined);
       }
       return matches;
     }
@@ -34115,20 +34169,6 @@ var callMatchers = [
     label: "OpenAI Responses API"
   }),
   createCallMatcher({
-    slug: "js-vercel-ai-tool-call",
-    description: "AI SDK tool definitions used by model calls",
-    noiseTier: "normal",
-    filePatterns: javascriptFiles,
-    examples: [
-      'import { tool } from "ai";\nconst weather = tool({ description: "Weather", inputSchema, execute })',
-      'import { dynamicTool } from "ai";\nconst lookup = dynamicTool({ description: "Lookup", execute })'
-    ],
-    pattern: /(?<![.\w$])(?<callee>(?:dynamicTool|tool))\s*\(/,
-    fileAnchor: /(?:\bfrom\s*["']ai["']|\brequire\s*\(\s*["']ai["']\s*\))/,
-    label: "AI SDK tool definition",
-    needsTools: true
-  }),
-  createCallMatcher({
     slug: "py-openai-responses",
     description: "OpenAI Python Responses API calls",
     noiseTier: "precise",
@@ -34403,18 +34443,22 @@ function aiSdkCallDetails(candidate, callText) {
   };
 }
 function aiSdkCallMatcher(options) {
-  return createCallMatcher({
-    slug: options.slug,
-    description: options.description,
-    noiseTier: "precise",
-    filePatterns: javascriptFiles2,
-    examples: [options.example],
-    pattern: new RegExp(`(?<!\\bfunction\\s{1,20})\\b(?<callee>${options.callee})\\s*\\(`),
-    fileAnchor: aiSdkFileAnchor(options.callee),
-    refine: aiSdkCallDetails,
-    label: options.label,
-    needsStructuredOutput: options.needsStructuredOutput
-  });
+  return {
+    ...createCallMatcher({
+      slug: options.slug,
+      description: options.description,
+      noiseTier: "precise",
+      filePatterns: javascriptFiles2,
+      examples: [options.example],
+      pattern: new RegExp(`(?<!\\bfunction\\s{1,20})\\b(?<callee>${options.callee})\\s*(?=[(<])`),
+      typeArguments: true,
+      fileAnchor: aiSdkFileAnchor(options.callee),
+      refine: aiSdkCallDetails,
+      label: options.label,
+      needsStructuredOutput: options.needsStructuredOutput
+    }),
+    readsTraceKey: true
+  };
 }
 var callMatchers2 = [
   aiSdkCallMatcher({
@@ -34609,8 +34653,11 @@ var builtinMatchers = Object.freeze([
 // ../scanner/dist/reconcile.js
 var AMBIGUOUS_MODEL_ID_REASON = "multiple_call_sites_share_model_id";
 var AMBIGUOUS_TRACE_KEY_REASON = "multiple_call_sites_share_trace_key";
+function traceKeyJoin(normalizedSteps, stepRecords) {
+  return stepRecords.some((record2) => record2.traceKey !== void 0 && normalizedSteps.some((step) => step.family === record2.traceKey));
+}
 function canJoinByTrajectoryPosition(normalizedSteps, stepRecords) {
-  if (stepRecords.length === 0 || !stepRecords.every(({ currentModel }) => currentModel === null)) {
+  if (stepRecords.length === 0 || traceKeyJoin(normalizedSteps, stepRecords) || !stepRecords.every(({ currentModel }) => currentModel === null)) {
     return false;
   }
   const indexesByTrajectory = /* @__PURE__ */ new Map();
@@ -34630,6 +34677,13 @@ function enrichCallSites(traceSteps, stepRecords) {
   const firstInEveryTrajectory = /* @__PURE__ */ new Map();
   const stepsByTrajectory = /* @__PURE__ */ new Map();
   for (const traceStep of traceSteps) {
+    if (traceStep.status === "ambiguous" && traceStep.reason === AMBIGUOUS_TRACE_KEY_REASON) {
+      for (const stepId of traceStep.candidateStepIds) {
+        const models2 = modelsByStep.get(stepId) ?? /* @__PURE__ */ new Set();
+        models2.add(traceStep.normalizedStep.model);
+        modelsByStep.set(stepId, models2);
+      }
+    }
     if (traceStep.status !== "matched" || traceStep.stepId === void 0) {
       continue;
     }
@@ -34809,81 +34863,131 @@ function capabilityRequirements(candidate) {
 function message(error51) {
   return error51 instanceof Error ? error51.message : String(error51);
 }
+function identifyCandidates(candidates, { projectId: projectId3, normalizedPath }) {
+  const stepId = (candidate, traceKey) => computeStepId({
+    projectId: projectId3,
+    normalizedPath,
+    enclosingSymbolPath: candidate.enclosingSymbolPath,
+    normalizedCallShape: candidate.normalizedCallShape,
+    traceKey
+  });
+  const groups = /* @__PURE__ */ new Map();
+  for (const candidate of candidates) {
+    const key = candidateKey(candidate);
+    groups.set(key, [...groups.get(key) ?? [], candidate]);
+  }
+  const stepIds = /* @__PURE__ */ new Map();
+  const collapsed = [];
+  for (const group of groups.values()) {
+    const ordered = [
+      ...group.filter((candidate) => candidate.extension !== true),
+      ...group.filter((candidate) => candidate.extension === true)
+    ];
+    const first = ordered[0];
+    stepIds.set(first, stepId(first));
+    const kept = [first];
+    const dropped = /* @__PURE__ */ new Map();
+    for (const candidate of ordered.slice(1)) {
+      const owner = candidate.traceKey === void 0 ? first : kept.find(({ traceKey }) => traceKey === candidate.traceKey);
+      if (owner === void 0) {
+        kept.push(candidate);
+        stepIds.set(candidate, stepId(candidate, candidate.traceKey));
+      } else {
+        dropped.set(owner, [...dropped.get(owner) ?? [], candidate]);
+      }
+    }
+    for (const [owner, members] of dropped) {
+      collapsed.push({ kept: owner, dropped: members });
+    }
+  }
+  return {
+    identified: candidates.flatMap((candidate) => {
+      const id = stepIds.get(candidate);
+      return id === void 0 ? [] : [{ candidate, stepId: id }];
+    }),
+    collapsed
+  };
+}
+function scanContent(normalizedPath, content, matchers, projectId3) {
+  const normalizedContent = content.replaceAll("\r\n", "\n");
+  const searchable = maskSource(normalizedContent, normalizedPath);
+  const contentHash = createHash4("sha256").update(normalizedContent).digest("hex");
+  const skipped = [];
+  const candidates = [];
+  for (const matcher of matchers) {
+    if (!matchesFilePatterns(normalizedPath, matcher.filePatterns))
+      continue;
+    try {
+      candidates.push(...matcher.match(normalizedContent, normalizedPath, searchable));
+    } catch (error51) {
+      skipped.push({
+        path: normalizedPath,
+        matcherSlug: matcher.slug,
+        reason: message(error51)
+      });
+    }
+  }
+  const { identified, collapsed } = identifyCandidates(candidates, {
+    projectId: projectId3,
+    normalizedPath
+  });
+  const records = identified.map(({ candidate, stepId }) => stepRecordSchema.parse({
+    stepId,
+    callSite: {
+      path: normalizedPath,
+      line: candidate.line,
+      matcherSlug: candidate.slug
+    },
+    family: candidate.traceKey ?? candidate.slug,
+    replayMode: "single_shot",
+    prefixProvenance: "unknown",
+    riskTier: "normal",
+    capabilityRequirements: capabilityRequirements(candidate),
+    evaluatorLadder: [],
+    currentModel: candidate.modelId ?? null,
+    ...candidate.traceKey === void 0 ? {} : { traceKey: candidate.traceKey },
+    observedCostUsd: 0,
+    downstreamStepIds: [],
+    candidates: [],
+    analysisHistory: [],
+    status: "pending",
+    contentHash
+  }));
+  const advisable = new Set(matchers.filter((matcher) => matcher.readsTraceKey === true).map((matcher) => matcher.slug));
+  return {
+    records,
+    skipped,
+    collapsed: collapsed.filter(({ kept }) => advisable.has(kept.slug)).map((group) => ({ path: normalizedPath, ...group }))
+  };
+}
 function scanRepository(rootDir, registry2, projectId3) {
   const absoluteRoot = resolve4(rootDir);
   const records = [];
   const skipped = [];
+  const collapsed = [];
   const matchers = registry2.getAll();
   for (const absolutePath of sourceFiles(absoluteRoot)) {
     const normalizedPath = relative3(absoluteRoot, absolutePath).split(sep3).join("/");
-    const fileMatchers = matchers.filter((matcher) => matchesFilePatterns(normalizedPath, matcher.filePatterns));
-    if (fileMatchers.length === 0)
+    if (!matchers.some((matcher) => matchesFilePatterns(normalizedPath, matcher.filePatterns))) {
       continue;
+    }
     let content;
     try {
-      content = readFileSync4(absolutePath, "utf8").replaceAll("\r\n", "\n");
+      content = readFileSync4(absolutePath, "utf8");
     } catch (error51) {
       skipped.push({ path: normalizedPath, reason: message(error51) });
       continue;
     }
-    const searchable = maskSource(content, normalizedPath);
-    const contentHash = createHash4("sha256").update(content).digest("hex");
-    const seen = /* @__PURE__ */ new Set();
-    for (const matcher of fileMatchers) {
-      let candidates;
-      try {
-        candidates = matcher.match(content, normalizedPath, searchable);
-      } catch (error51) {
-        skipped.push({
-          path: normalizedPath,
-          matcherSlug: matcher.slug,
-          reason: message(error51)
-        });
-        continue;
-      }
-      for (const candidate of candidates) {
-        const key = candidateKey(candidate);
-        if (seen.has(key))
-          continue;
-        seen.add(key);
-        const stepId = computeStepId({
-          projectId: projectId3,
-          normalizedPath,
-          enclosingSymbolPath: candidate.enclosingSymbolPath,
-          normalizedCallShape: candidate.normalizedCallShape
-        });
-        records.push(stepRecordSchema.parse({
-          stepId,
-          callSite: {
-            path: normalizedPath,
-            line: candidate.line,
-            matcherSlug: candidate.slug
-          },
-          family: candidate.slug,
-          replayMode: "single_shot",
-          prefixProvenance: "unknown",
-          riskTier: "normal",
-          capabilityRequirements: capabilityRequirements(candidate),
-          evaluatorLadder: [],
-          currentModel: candidate.modelId ?? null,
-          ...candidate.traceKey === void 0 ? {} : { traceKey: candidate.traceKey },
-          observedCostUsd: 0,
-          downstreamStepIds: [],
-          candidates: [],
-          analysisHistory: [],
-          status: "pending",
-          contentHash
-        }));
-      }
-    }
+    const result2 = scanContent(normalizedPath, content, matchers, projectId3);
+    records.push(...result2.records);
+    skipped.push(...result2.skipped);
+    collapsed.push(...result2.collapsed);
   }
   return {
     records: records.sort((left, right) => left.callSite.path.localeCompare(right.callSite.path) || left.callSite.line - right.callSite.line || left.callSite.matcherSlug.localeCompare(right.callSite.matcherSlug)),
-    skipped
+    skipped,
+    collapsed
   };
-}
-function scan(rootDir, registry2, projectId3) {
-  return scanRepository(rootDir, registry2, projectId3).records;
 }
 
 // ../scanner/dist/index.js
@@ -35509,7 +35613,7 @@ function aiSdkStep(span) {
   if (!Array.isArray(prompt)) {
     throw new TraceAdaptError(
       format,
-      `${label2} has no ai.prompt.messages; keep telemetry recordInputs enabled`
+      `${label2} has no ai.prompt.messages; keep telemetry recordInputs enabled, or write reference cases (rightmodeler docs reference-cases)`
     );
   }
   const system = [];
@@ -35535,7 +35639,7 @@ function aiSdkStep(span) {
   if (outputKeys.every((key) => attributes[key] === void 0)) {
     throw new TraceAdaptError(
       format,
-      `${label2} has no recorded output; keep telemetry recordOutputs enabled`
+      `${label2} has no recorded output; keep telemetry recordOutputs enabled, or write reference cases (rightmodeler docs reference-cases)`
     );
   }
   const parts = objectOutput ? [{ type: "text", content: String(attributes["ai.response.object"]) }] : outputParts(attributes, label2);
@@ -38848,7 +38952,7 @@ function transientDelay(attempt) {
   return Math.random() * Math.min(maxRetryDelayMs, transientBaseDelayMs * 2 ** (attempt - 1));
 }
 function sleep2(milliseconds) {
-  return new Promise((resolve15) => setTimeout(resolve15, milliseconds));
+  return new Promise((resolve16) => setTimeout(resolve16, milliseconds));
 }
 function parseJson(text, label2) {
   try {
@@ -40252,10 +40356,8 @@ function lineText(content, line) {
   const end = content.indexOf("\n", start);
   return content.slice(start, end === -1 ? content.length : end).replace(/\r$/, "");
 }
-function callEnd(content, start) {
+function callEnd(content, open2) {
   const searchable = scanSource(content).mask;
-  const open2 = searchable.indexOf("(", start);
-  if (open2 === -1) return -1;
   let depth = 0;
   for (let index = open2; index < searchable.length; index += 1) {
     const character = searchable[index];
@@ -40362,8 +40464,7 @@ function valueSpansForKeys(content, keyPattern, allowWrapper) {
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
-function constantSpans(content, identifier, expectedValue, callOffset, isPython) {
-  const masked = scanSource(content).mask;
+function bindingCount(masked, identifier) {
   const escapedIdentifier = escapeRegExp(identifier);
   const bindingPatterns = [
     new RegExp(`\\b(?:const|let|var)\\s+${escapedIdentifier}\\b`, "g")
@@ -40373,10 +40474,14 @@ function constantSpans(content, identifier, expectedValue, callOffset, isPython)
       new RegExp(`^\\s*${escapedIdentifier}(?:\\s*:\\s*[^=\\n]+)?\\s*=`, "gm")
     );
   }
-  const bindingCount = bindingPatterns.reduce(
+  return bindingPatterns.reduce(
     (count2, pattern) => count2 + [...masked.matchAll(pattern)].length,
     0
   );
+}
+function constantSpans(content, identifier, expectedValue, callOffset, isPython) {
+  const masked = scanSource(content).mask;
+  const escapedIdentifier = escapeRegExp(identifier);
   const parameterLists = [
     ...masked.matchAll(/\b(?:async\s+)?(?:function|def)\b[^\n(]*\(([^)]*)\)/g),
     ...masked.matchAll(/\(([^()]*)\)\s*(?:=>|\{)/g),
@@ -40386,7 +40491,7 @@ function constantSpans(content, identifier, expectedValue, callOffset, isPython)
   const identifierUses = [
     ...masked.matchAll(new RegExp(`\\b${escapedIdentifier}\\b`, "g"))
   ];
-  if (bindingCount !== 1 || identifierUses.length !== 2 || parameterLists.some((match) => identifierPattern.test(match[1] ?? "")) || new RegExp(`\\b${escapedIdentifier}\\b\\s*=>`).test(masked)) {
+  if (bindingCount(masked, identifier) !== 1 || identifierUses.length !== 2 || parameterLists.some((match) => identifierPattern.test(match[1] ?? "")) || new RegExp(`\\b${escapedIdentifier}\\b\\s*=>`).test(masked)) {
     return null;
   }
   const patterns = [
@@ -40464,22 +40569,32 @@ function locateReplacement(content, candidate, request) {
     if (!candidate.normalizedCallShape.argumentKeys.some(
       (key) => ["model", "model_name"].includes(key)
     )) {
-      return null;
+      return candidate.modelId === void 0 ? "model_outside_call" : null;
     }
     const lineEnd = content.indexOf("\n", start);
     const maskedLine = scanSource(
       content.slice(start, lineEnd === -1 ? content.length : lineEnd)
     ).mask;
     const calleePattern = new RegExp(
-      `\\b${escapeRegExp(candidate.normalizedCallShape.callee)}\\s*\\(`,
+      `\\b${escapeRegExp(candidate.normalizedCallShape.callee)}\\s*[(<]`,
       "g"
     );
-    const callStarts = [...maskedLine.matchAll(calleePattern)];
+    const masked = scanSource(content).mask;
+    const callStarts = [...maskedLine.matchAll(calleePattern)].flatMap(
+      (match) => {
+        const calleeStart2 = start + match.index;
+        const open3 = callOpenParen(
+          masked,
+          calleeStart2 + candidate.normalizedCallShape.callee.length
+        );
+        return open3 === void 0 ? [] : [{ calleeStart: calleeStart2, open: open3 }];
+      }
+    );
     if (callStarts.length !== 1) return null;
-    const calleeStart = start + callStarts[0].index;
-    const end = calleeStart === -1 ? -1 : callEnd(content, calleeStart);
-    if (calleeStart === -1 || end === -1) return null;
-    const callSpans = topLevelModelSpans(content, calleeStart, end);
+    const { calleeStart, open: open2 } = callStarts[0];
+    const end = callEnd(content, open2);
+    if (end === -1) return null;
+    const callSpans = topLevelModelSpans(content, open2, end);
     if (callSpans === null) return null;
     spans = callSpans;
     callOffset = calleeStart;
@@ -40491,6 +40606,9 @@ function locateReplacement(content, candidate, request) {
     return { ...direct[0], from: request.fromModel, to: request.toModel };
   }
   if (direct.length > 1) return null;
+  if (callOffset !== null && !spans.some(({ start: start2 }) => ['"', "'"].includes(content[start2 - 1] ?? "")) && (candidate.modelId === void 0 || /^[A-Za-z_$][\w$]*$/.test(candidate.modelId) && bindingCount(scanSource(content).mask, candidate.modelId) === 0)) {
+    return "model_outside_call";
+  }
   if (candidate.modelId === void 0 || !/^[A-Za-z_$][\w$]*$/.test(candidate.modelId) || request.stepRecord.currentModel !== candidate.modelId) {
     return null;
   }
@@ -40515,15 +40633,19 @@ function freshCandidate(content, path, stepRecord, projectId3) {
   );
   if (matcher === void 0) return null;
   const normalizedContent = content.replaceAll("\r\n", "\n");
-  const candidates = matcher.match(normalizedContent, path).filter(
-    (candidate) => computeStepId({
-      projectId: projectId3,
-      normalizedPath: path,
-      enclosingSymbolPath: candidate.enclosingSymbolPath,
-      normalizedCallShape: candidate.normalizedCallShape
-    }) === stepRecord.stepId
+  const { identified, collapsed } = identifyCandidates(
+    matcher.match(normalizedContent, path),
+    { projectId: projectId3, normalizedPath: path }
   );
-  return candidates.length === 1 ? candidates[0] : null;
+  const candidates = identified.filter(
+    ({ stepId }) => stepId === stepRecord.stepId
+  );
+  if (candidates.length !== 1) return null;
+  const candidate = candidates[0].candidate;
+  return {
+    candidate,
+    calls: 1 + collapsed.filter(({ kept }) => kept === candidate).reduce((count2, { dropped }) => count2 + dropped.length, 0)
+  };
 }
 function buildSwapDiff({
   repoDir,
@@ -40547,14 +40669,28 @@ function buildSwapDiff({
     }
     const replacements = [];
     let stale = false;
+    let failure2;
     for (const swap of fileSwaps) {
-      const candidate = freshCandidate(
-        before,
-        path,
-        swap.stepRecord,
-        projectId3
-      );
-      const replacement = candidate === null ? null : locateReplacement(before, candidate, swap);
+      const fresh = freshCandidate(before, path, swap.stepRecord, projectId3);
+      if (fresh === null) {
+        stale = true;
+        break;
+      }
+      const { candidate, calls } = fresh;
+      if (calls > 1) {
+        failure2 = {
+          path,
+          reason: "ambiguous_call_site",
+          line: candidate.line,
+          calls
+        };
+        break;
+      }
+      const replacement = locateReplacement(before, candidate, swap);
+      if (replacement === "model_outside_call") {
+        failure2 = { path, reason: replacement, line: candidate.line };
+        break;
+      }
       if (replacement === null) {
         stale = true;
         break;
@@ -40567,6 +40703,10 @@ function buildSwapDiff({
         break;
       }
       if (duplicate === void 0) replacements.push(replacement);
+    }
+    if (failure2 !== void 0) {
+      results.push(failure2);
+      continue;
     }
     replacements.sort((left, right) => left.start - right.start);
     if (stale || replacements.some(
@@ -40963,7 +41103,7 @@ function formatterCommand(repoDir, formatter) {
   return null;
 }
 function runFormatter(command, filePath, cwd, input) {
-  return new Promise((resolve15, reject) => {
+  return new Promise((resolve16, reject) => {
     const launch = resolveCommand(command.executable);
     const child = execFile4(
       launch.file,
@@ -40971,7 +41111,7 @@ function runFormatter(command, filePath, cwd, input) {
       { cwd, encoding: "utf8" },
       (error51, stdout) => {
         if (error51 !== null) reject(error51);
-        else resolve15(command.stdin ? stdout : null);
+        else resolve16(command.stdin ? stdout : null);
       }
     );
     if (command.stdin) child.stdin?.end(input);
@@ -41848,16 +41988,40 @@ async function applySwaps({
     }
   }
   const diffResults = buildSwapDiff({ repoDir, projectId, swaps, sources });
-  const stale = diffResults.flatMap(
-    (result2) => "reason" in result2 ? [result2.path] : []
+  const failures = diffResults.flatMap(
+    (result2) => "reason" in result2 ? [result2] : []
   );
+  const stale = failures.flatMap(
+    (failure2) => failure2.reason === "stale_location" ? [failure2.path] : []
+  );
+  const reasons = [];
   if (selected.some(({ swaps: familySwaps }) => familySwaps.length === 0) || stale.length > 0) {
-    return refusal(
-      "stale_location",
-      "At least one proposed swap no longer has one fresh source location.",
-      { paths: stale }
-    );
+    reasons.push({
+      code: "stale_location",
+      message: "At least one proposed swap no longer has one fresh source location.",
+      detail: { paths: stale }
+    });
   }
+  for (const failure2 of failures) {
+    if (failure2.reason === "model_outside_call") {
+      reasons.push({
+        code: failure2.reason,
+        message: `The model for ${failure2.path}:${failure2.line} is set outside the call (a lookup table, a helper or a variable), so rightmodeler cannot edit it. Change the model identifier where it is defined.`,
+        detail: { path: failure2.path, line: failure2.line }
+      });
+    } else if (failure2.reason === "ambiguous_call_site") {
+      reasons.push({
+        code: failure2.reason,
+        message: `The call site ${failure2.path}:${failure2.line} stands for ${failure2.calls} calls with the same shape, so the swap cannot be placed on one of them. Give each call its own literal telemetry functionId, or move the calls into separate functions, and run init again.`,
+        detail: {
+          path: failure2.path,
+          line: failure2.line,
+          calls: failure2.calls
+        }
+      });
+    }
+  }
+  if (reasons.length > 0) return { status: "refused", reasons };
   const files = diffResults;
   const lint = lintSwapDiff({ files: lintFiles(files) });
   if (!lint.pass) return lintRefusal(lint.violations);
@@ -43350,7 +43514,7 @@ async function pollEvaluator(evaluator, providerRunId) {
     const remaining = EVALUATOR_POLL_BUDGET_MS - (Date.now() - startedAt);
     if (remaining <= 0) return "polling_exhausted";
     await new Promise(
-      (resolve15) => setTimeout(resolve15, Math.min(delay, remaining))
+      (resolve16) => setTimeout(resolve16, Math.min(delay, remaining))
     );
     delay = Math.min(delay * 2, maxPollDelayMs);
   }
@@ -46534,10 +46698,11 @@ var DEFAULT_QUALITY_FLOOR = 0.85;
 var AVAILABILITY_FLOOR = 0.7;
 var GATE_POLICY_BASE_VERSION = "phase-a-v3";
 var REPLAY_PROMPT_REVISION = "replay-prompt-v1";
-var SCAN_REVISION = "scan-trace-key-v1";
-var TRACE_BINDING_REVISION = "sendable-cases-v1";
+var SCAN_REVISION = "scan-call-sites-v2";
+var TRACE_BINDING_REVISION = "trace-key-first-v1";
 var TRACE_READER_REVISION = "gateway-exclusions-v1";
 var API_KEY_ENV_DEFAULT = "RIGHTMODELER_API_KEY";
+var USAGE_UNAVAILABLE_REMEDY = "Publish a corpus version built from traces that include token usage. In reference cases, set usage.prompt_tokens and usage.completion_tokens on every line.";
 function auditResultKey(projectId3) {
   return `${setupPrefix(projectId3)}audit-result.json`;
 }
@@ -46957,8 +47122,8 @@ async function planStages(context2, options) {
   for (const stage of stages) {
     const checkpoint = state.stages[stage];
     const digestValue = upstreamCurrent ? await inputDigest(stage, context2, state) : void 0;
-    const exists2 = checkpoint !== void 0 && await checkpointOutputExists(context2, stage, checkpoint);
-    const current = digestValue !== void 0 && checkpoint?.inputDigest === digestValue && exists2;
+    const exists3 = checkpoint !== void 0 && await checkpointOutputExists(context2, stage, checkpoint);
+    const current = digestValue !== void 0 && checkpoint?.inputDigest === digestValue && exists3;
     const stageState = current ? "complete" : checkpoint === void 0 ? "pending" : "stale";
     result2.push({ stage, state: stageState });
     upstreamCurrent = current;
@@ -48249,7 +48414,7 @@ function missingTracesPath() {
     exitCode: 2,
     code: "missing_traces_path",
     message: "A trace input path is required when ingest is reached.",
-    remedy: `Pass --traces <path> with a trace file in one of the supported formats: ${traceAdapters.map(({ name }) => name).join(", ")}.`
+    remedy: `Pass --traces <path> with a trace file in one of the supported formats: ${traceAdapters.map(({ name }) => name).join(", ")}. If your app does not record prompts and outputs, write reference cases instead: run rightmodeler docs reference-cases.`
   });
 }
 function missingTraceInput(path) {
@@ -48457,11 +48622,19 @@ async function executeStage(stage, context2, inputDigestValue, runId) {
 }
 async function executeScan(context2, inputDigestValue) {
   const revision = await repositoryRevision(context2.repo);
-  const records = scan(
+  const { records, collapsed } = scanRepository(
     context2.repo,
     createMatcherRegistry(context2.matchers ?? []),
     context2.projectId
   );
+  for (const { path, kept, dropped } of collapsed) {
+    const lines = [kept, ...dropped].map(({ line }) => line).sort((left, right) => left - right);
+    const listed = `${lines.slice(0, -1).join(", ")} and ${lines.at(-1)}`;
+    context2.reporter.warning(
+      "call_sites_collapsed",
+      `${path} lines ${listed}: ${lines.length} ${kept.label} calls have the same shape and no distinct literal telemetry functionId, so they are scanned as one call site. Give each call its own literal telemetry functionId.`
+    );
+  }
   const coverage = evaluateCoverage({
     stepRecords: records,
     fileUniverse: (await contextRepositoryFiles(context2)).map(
@@ -48532,6 +48705,10 @@ async function executeReconcile(context2, inputDigestValue) {
   const maxTrajectoryLength = Math.max(
     ...ingestOutput.runs.map(({ steps }) => steps.length)
   );
+  const keyed = traceKeyJoin(
+    ingestOutput.runs.flatMap(({ steps }) => steps),
+    scanOutput.records
+  );
   const records = (() => {
     if (context2.modeBConfig !== void 0) {
       const byId = new Map(
@@ -48547,14 +48724,12 @@ async function executeReconcile(context2, inputDigestValue) {
         return record2;
       });
     }
-    if (scanOutput.records.length > maxTrajectoryLength && scanOutput.records.every(({ currentModel }) => currentModel === null)) {
+    if (!keyed && scanOutput.records.length > maxTrajectoryLength && scanOutput.records.every(({ currentModel }) => currentModel === null)) {
       return scanOutput.records.slice(0, maxTrajectoryLength);
     }
     return scanOutput.records;
   })();
-  const normalizedSteps = records.every(
-    ({ currentModel }) => currentModel === null
-  ) ? ingestOutput.runs.filter(({ steps }) => steps.length === records.length).flatMap(
+  const normalizedSteps = !keyed && records.every(({ currentModel }) => currentModel === null) ? ingestOutput.runs.filter(({ steps }) => steps.length === records.length).flatMap(
     ({ traceId, steps }) => steps.map((step) => ({ ...step, traceId }))
   ) : ingestOutput.runs.flatMap(
     ({ traceId, steps }) => steps.map((step) => ({ ...step, traceId }))
@@ -48967,7 +49142,7 @@ function requireReplayUsage(usage2, corpusCase) {
       exitCode: 2,
       code: "active_corpus_usage_unavailable",
       message: `Active corpus case has no recorded token usage: ${corpusCase.caseId}`,
-      remedy: "Publish a corpus version built from traces that include token usage."
+      remedy: USAGE_UNAVAILABLE_REMEDY
     });
   }
   return value;
@@ -50499,7 +50674,7 @@ function confirmationCases(runs, targetStepId, familyId) {
         exitCode: 2,
         code: "active_corpus_usage_unavailable",
         message: `Trajectory ${run.traceId} has no recorded token usage`,
-        remedy: "Publish a corpus version built from traces that include token usage."
+        remedy: USAGE_UNAVAILABLE_REMEDY
       });
     }
     cases.push({
@@ -52984,6 +53159,109 @@ function readDoc(name) {
   return readFileSync8(new URL(`${name}.md`, docsUrl), "utf8");
 }
 
+// src/skill-check.ts
+import { readFile as readFile14, realpath as realpath5, stat as stat6 } from "node:fs/promises";
+import { join as join21, resolve as resolve14 } from "node:path";
+var pythonEngineFiles = [
+  "pyproject.toml",
+  "requirements.txt",
+  "uv.lock",
+  "scripts/orchestrate.py",
+  "scripts/run_pipeline.py"
+];
+var reinstall = "npx skills add elm-os/rightmodeler --skill rightmodeler";
+var unquote2 = (value) => /^(["']).*\1$/u.test(value) ? value.slice(1, -1) : value;
+function readSkillFrontmatter(text) {
+  const lines = text.replace(/^﻿/u, "").split(/\r?\n/u);
+  if (lines[0]?.trim() !== "---") return {};
+  const result2 = {};
+  let inMetadata = false;
+  for (const line of lines.slice(1)) {
+    if (line.trim() === "---") break;
+    const indented = /^\s/u.test(line);
+    if (!indented) inMetadata = /^metadata:\s*$/u.test(line);
+    const name = /^name:\s*(.*?)\s*$/u.exec(line);
+    if (name) result2.name = unquote2(name[1]);
+    const version3 = inMetadata && /^\s+version:\s*(.*?)\s*$/u.exec(line);
+    if (version3) result2.version = unquote2(version3[1]);
+  }
+  return result2;
+}
+var majorMinor = (value) => {
+  const match = /^v?(\d+)\.(\d+)(?:\.\d+)?(?:[-+].*)?$/u.exec(value.trim());
+  return match ? [Number(match[1]), Number(match[2])] : void 0;
+};
+async function exists2(fs, path) {
+  try {
+    await fs.stat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function staleReason(fs, folder, cliVersion) {
+  let frontmatter;
+  try {
+    frontmatter = readSkillFrontmatter(
+      await fs.readFile(join21(folder, "SKILL.md"), "utf8")
+    );
+  } catch {
+    return void 0;
+  }
+  if (frontmatter.name !== "rightmodeler") return void 0;
+  for (const file2 of pythonEngineFiles) {
+    if (await exists2(fs, join21(folder, file2))) {
+      return `is the retired Python engine (it has ${file2}), which this CLI replaced`;
+    }
+  }
+  if (frontmatter.version === void 0) {
+    return `has no version marker, so it predates this CLI (${cliVersion})`;
+  }
+  const marker = majorMinor(frontmatter.version);
+  const cli = majorMinor(cliVersion);
+  if (!marker || !cli) return void 0;
+  const older = marker[0] < cli[0] || marker[0] === cli[0] && marker[1] < cli[1];
+  return older ? `is for rightmodeler ${frontmatter.version}, older than this CLI (${cliVersion})` : void 0;
+}
+async function warnStaleSkills(reporter, options, fs = { readFile: readFile14, stat: stat6, realpath: realpath5 }) {
+  try {
+    const repo = resolve14(options.repo);
+    const home = resolve14(options.homeDir);
+    const claude = options.env.CLAUDE_CONFIG_DIR || join21(home, ".claude");
+    const config2 = options.env.XDG_CONFIG_HOME || join21(home, ".config");
+    const slots = [
+      { path: join21(repo, ".agents", "skills"), global: false },
+      { path: join21(repo, ".claude", "skills"), global: false },
+      { path: join21(home, ".agents", "skills"), global: true },
+      { path: join21(resolve14(claude), "skills"), global: true },
+      { path: join21(resolve14(config2), "agents", "skills"), global: true }
+    ];
+    const folders = /* @__PURE__ */ new Map();
+    for (const slot of slots) {
+      const path = join21(slot.path, "rightmodeler");
+      let key;
+      try {
+        key = await fs.realpath(path);
+      } catch {
+        continue;
+      }
+      const seen = folders.get(key);
+      if (seen) seen.global ||= slot.global;
+      else folders.set(key, { path, global: slot.global });
+    }
+    for (const { path, global } of folders.values()) {
+      const reason = await staleReason(fs, path, options.cliVersion);
+      if (reason === void 0) continue;
+      const command = global ? `Reinstall it: ${reinstall} --global` : `Reinstall it from ${repo}: ${reinstall}`;
+      reporter.warning(
+        "skill_outdated",
+        `The rightmodeler skill at ${path} ${reason}. ${command}`
+      );
+    }
+  } catch {
+  }
+}
+
 // src/cli.ts
 var processRuntime = {
   stdin: process.stdin,
@@ -53008,7 +53286,7 @@ function createProgram(io = processIo, runtime = processRuntime) {
 `;
       throw new CommanderError(10, "rightmodeler.quotedPath", message2);
     }
-    return value === "~" || value.startsWith("~/") || value.startsWith("~\\") ? join21(runtime.homeDir, value.slice(2)) : value;
+    return value === "~" || value.startsWith("~/") || value.startsWith("~\\") ? join22(runtime.homeDir, value.slice(2)) : value;
   };
   const program2 = new Command().name("rightmodeler").description(
     "Validate swaps to cheaper or newer models on your own traces."
@@ -53029,6 +53307,12 @@ function createProgram(io = processIo, runtime = processRuntime) {
     command.action(async () => {
       const global = command.optsWithGlobals();
       const reporter = new Reporter(global.output, io);
+      await warnStaleSkills(reporter, {
+        repo: resolve15(global.repo),
+        homeDir: runtime.homeDir,
+        env: runtime.env,
+        cliVersion: version2
+      });
       try {
         code = await action2(reporter, global);
       } catch (error51) {
@@ -53348,7 +53632,7 @@ function createProgram(io = processIo, runtime = processRuntime) {
         tokenEnv: local.githubTokenEnv
       }),
       owner: local.owner,
-      githubRepo: local.githubRepo ?? basename6(resolve14(global.repo)),
+      githubRepo: local.githubRepo ?? basename6(resolve15(global.repo)),
       prNumber,
       warning: (code2, message2) => reporter.warning(code2, message2)
     });
@@ -53723,7 +54007,7 @@ async function guidedPipelineOptions(global, local, reporter, runtime) {
   });
   const traces = local.yes ? candidates[0]?.path : interactive ? await promptForTracePath({
     candidates,
-    repo: resolve14(global.repo),
+    repo: resolve15(global.repo),
     homeDir: runtime.homeDir,
     now: runtime.now(),
     input: runtime.stdin,
@@ -54035,7 +54319,7 @@ function pipelineArgv(options) {
     appendCliOption(
       args,
       flag,
-      kind === "path" || kind === "reference" && !/^https?:\/\//iu.test(value) ? resolve14(value) : kind === "command" ? detachedCommand(value) : value
+      kind === "path" || kind === "reference" && !/^https?:\/\//iu.test(value) ? resolve15(value) : kind === "command" ? detachedCommand(value) : value
     );
   }
   return args;
@@ -54044,18 +54328,18 @@ async function startDetachedReplay(global, local, runId) {
   const args = [
     fileURLToPath2(import.meta.url),
     "--repo",
-    resolve14(global.repo),
+    resolve15(global.repo),
     "--output",
     "json"
   ];
   if (global.store !== void 0) {
-    args.push("--store", resolve14(global.store));
+    args.push("--store", resolve15(global.store));
   }
   args.push("replay", ...pipelineArgv(local));
   appendCliOption(args, "--internal-run-id", runId);
   await new Promise((resolveSpawn, rejectSpawn) => {
     const child = spawn2(process.execPath, args, {
-      cwd: resolve14(global.repo),
+      cwd: resolve15(global.repo),
       detached: true,
       env: process.env,
       stdio: "ignore"
@@ -54069,7 +54353,7 @@ async function startDetachedReplay(global, local, runId) {
 }
 function detachedCommand(value) {
   if (value === void 0) return void 0;
-  return value.startsWith("./") || value.startsWith("../") || value.includes("/") || value.includes("\\") ? resolve14(value) : value;
+  return value.startsWith("./") || value.startsWith("../") || value.includes("/") || value.includes("\\") ? resolve15(value) : value;
 }
 function appendCliOption(args, flag, value) {
   if (value !== void 0) args.push(flag, value);
