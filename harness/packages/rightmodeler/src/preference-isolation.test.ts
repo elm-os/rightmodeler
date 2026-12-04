@@ -1,0 +1,537 @@
+import type {
+  Assessment,
+  CascadeFinding,
+  Execution,
+  Ledger,
+  PreferenceJudgment,
+} from "@rightmodeler/core";
+import { PREFERENCE_RUBRIC_VERSION } from "@rightmodeler/kernel";
+import { describe, expect, it } from "vitest";
+
+import { familyOutcomesFromLedger, releasePolicy } from "./pipeline.js";
+
+type Plan = Parameters<typeof familyOutcomesFromLedger>[1];
+type Replay = Parameters<typeof familyOutcomesFromLedger>[2];
+
+const policy = releasePolicy(undefined).gate;
+const familyId = "fam";
+const evidenceQuestionId = "eq-1";
+const candidateId = "beta/cand";
+const recordedPricing = { input: 0.000_001, output: 0.000_001 };
+const prices = {
+  cheaper: { input: 0.000_000_5, output: 0.000_000_5 },
+  pricier: { input: 0.000_002, output: 0.000_002 },
+} as const;
+const accepted = "accepted answer";
+// Long enough to clear the default 0.85 floor on the held-out half.
+const SHORTLIST_CASES = 12;
+const HOLDOUT_CASES = 24;
+const steps = ["step-a", "step-b"];
+
+const cases = [
+  ...Array.from({ length: SHORTLIST_CASES }, (_, index) => ({
+    caseId: `s${String(index).padStart(2, "0")}`,
+    split: "shortlist" as const,
+  })),
+  ...Array.from({ length: HOLDOUT_CASES }, (_, index) => ({
+    caseId: `h${String(index).padStart(2, "0")}`,
+    split: "holdout" as const,
+  })),
+].map((item, index) => ({ ...item, stepId: steps[index % 2]! }));
+
+function plan(named: boolean): Plan {
+  return {
+    top: 1,
+    includeFreeModels: false,
+    allowModels: [],
+    denyModels: [],
+    releasedSince: null,
+    releasedUntil: null,
+    namedCandidates: named ? [candidateId] : [],
+    sampleSizes: { [familyId]: cases.length },
+    familyPlans: [],
+    steps: steps.map((stepId) => ({
+      family: familyId,
+      stepId,
+      evidenceQuestionId,
+      currentModel: "acme/large-1",
+      needsTools: false,
+      needsStructuredOutput: false,
+      observedContextTokens: 10,
+    })),
+    cases: cases.map(({ caseId, split, stepId }) => ({
+      family: familyId,
+      caseId,
+      stepId,
+      trajectoryId: `t-${caseId}`,
+      corpusSplit: split,
+      task: "task",
+      messages: [{ role: "user", content: "question" }],
+      contextTokens: 10,
+      maxOutputTokens: 64,
+      referenceOutput: accepted,
+    })),
+  };
+}
+
+function replay(
+  price: keyof typeof prices,
+  evaluatorKind: string = "judge",
+): Replay {
+  return {
+    completed: cases.length,
+    skipped: 0,
+    candidates: steps.map((stepId) => ({
+      stepId,
+      candidates: [
+        {
+          id: candidateId,
+          family: "beta",
+          contextLength: 100_000,
+          pricing: prices[price],
+          supportsTools: true,
+          supportsStructuredOutput: true,
+        },
+      ],
+      droppedByTop: 0,
+      droppedFreeModels: 0,
+      droppedByOutputCeiling: 0,
+      droppedByReleaseWindow: 0,
+      currentPricing: recordedPricing,
+    })),
+    evaluation: {
+      evaluatorKind,
+      gateMetric: "replacement-quality",
+      assessmentAbsences: [],
+    },
+    familyBlocks: [],
+  };
+}
+
+const ceilings = [
+  {
+    family: familyId,
+    multiplier: 1,
+    baseMultiplier: 1,
+    baseSource: "default" as const,
+    referenceCount: 0,
+    verifiedCuratedReferences: 0,
+  },
+];
+
+function execution(
+  caseId: string,
+  options: { selectionStage?: string; output?: string } = {},
+): Execution {
+  const item = cases.find((entry) => entry.caseId === caseId)!;
+  const selectionStage = options.selectionStage ?? item.split;
+  return {
+    executionId: `x-${selectionStage}-${caseId}`,
+    evidenceQuestionId,
+    caseId,
+    stepId: item.stepId,
+    candidateId,
+    trajectoryId: `t-${caseId}`,
+    corpusSplit: item.split,
+    selectionStage,
+    terminalOutcome: "success",
+    finalOutput: options.output ?? "candidate answer",
+    attribution: "ok",
+  };
+}
+
+function gate(executionId: string, passed: boolean): Assessment {
+  return {
+    assessmentId: `a-${executionId}`,
+    executionId,
+    evaluatorId: "judge",
+    metricName: "replacement-quality",
+    score: passed ? 1 : 0,
+    passed,
+    rubricVersion: "equivalence-v1",
+    artifactRef: { judgeModel: "gamma/judge", orderConsistent: true },
+  };
+}
+
+type PreferenceState = "absent" | PreferenceJudgment["outcome"] | "old_rubric";
+const PREFERENCE_STATES: readonly PreferenceState[] = [
+  "absent",
+  "candidate",
+  "accepted",
+  "no_preference",
+  "inconsistent",
+  "old_rubric",
+];
+
+function preference(
+  executionId: string,
+  state: Exclude<PreferenceState, "absent">,
+): PreferenceJudgment {
+  return {
+    preferenceId: `p-${executionId}`,
+    executionId,
+    judgeModel: "gamma/judge",
+    judgeProvider: "stub",
+    rubricVersion:
+      state === "old_rubric" ? "preference-swap-v0" : PREFERENCE_RUBRIC_VERSION,
+    outcome: state === "old_rubric" ? "candidate" : state,
+    artifactRef: {},
+  };
+}
+
+function ledger(input: {
+  readonly executions: readonly Execution[];
+  readonly assessments: readonly Assessment[];
+  readonly preferences?: readonly PreferenceJudgment[];
+  readonly cascadeFindings?: readonly CascadeFinding[];
+}): Ledger {
+  return {
+    executions: input.executions,
+    requestAttempts: [],
+    assessments: input.assessments,
+    preferences: input.preferences ?? [],
+    spendEvents: [],
+    cascadeFindings: input.cascadeFindings ?? [],
+    lifecycleEvents: [],
+    droppedRows: 0,
+  };
+}
+
+const isolated: CascadeFinding = {
+  cascadeId: "cascade-1",
+  familyId,
+  evidenceQuestionId,
+  swapSetKey: "swap",
+  verdict: "isolated",
+  culprits: [["step-a"]],
+  cascadeSeedStepId: "step-a",
+  uncertainStepIds: [],
+  runSetsUsed: 1,
+  createdAt: "2026-12-03T00:00:00.000Z",
+};
+
+// The executions whose gate outcome and preference fact the test varies:
+// two on the shortlist half and two on the held-out half.
+const VARIABLE = ["s00", "s01", "h00", "h01"];
+
+function decisionView(
+  families: Awaited<ReturnType<typeof familyOutcomesFromLedger>>["families"],
+) {
+  return families.map((family) => ({
+    familyId: family.familyId,
+    verdict: family.verdict,
+    gates: family.gates,
+    selection: family.selection,
+    decisionDisplay: family.decisionDisplay,
+    effectiveRecommendation: family.effectiveRecommendation,
+    reportOnly: family.reportOnly,
+  }));
+}
+
+describe("judge preference isolation (I3)", () => {
+  it("exhaustive: verdicts, gates, selection and display never change with preference facts", async () => {
+    // Domain: candidate list price {cheaper, pricier} x cascade finding
+    // {none, isolated} x gate outcome {pass, fail} on each of 4 executions x
+    // preference fact {absent, candidate, accepted, no_preference,
+    // inconsistent, old rubric version} on each of those 4 executions.
+    const displays = new Set<string>();
+    let checked = 0;
+    let measured = 0;
+    for (const price of ["cheaper", "pricier"] as const) {
+      for (const cascade of [false, true]) {
+        for (let gates = 0; gates < 16; gates += 1) {
+          const executions = cases.map(({ caseId }) => execution(caseId));
+          const failed = new Set(
+            VARIABLE.filter((_, index) => (gates >> index) & 1),
+          );
+          const assessments = executions.map(({ executionId, caseId }) =>
+            gate(executionId, !failed.has(caseId)),
+          );
+          const base = {
+            executions,
+            assessments,
+            ...(cascade ? { cascadeFindings: [isolated] } : {}),
+          };
+          const without = await familyOutcomesFromLedger(
+            ledger(base),
+            plan(true),
+            replay(price),
+            ceilings,
+            policy,
+          );
+          // The loop awaits only resolved promises, so yield to the event
+          // loop now and then to keep the test runner's worker responsive.
+          await new Promise((resolve) => setImmediate(resolve));
+          const expected = decisionView(without.families);
+          displays.add(expected[0]!.decisionDisplay);
+          for (let mask = 0; mask < 6 ** VARIABLE.length; mask += 1) {
+            const states = VARIABLE.map(
+              (_, index) =>
+                PREFERENCE_STATES[Math.floor(mask / 6 ** index) % 6]!,
+            );
+            const preferences = VARIABLE.flatMap((caseId, index) => {
+              const state = states[index]!;
+              return state === "absent"
+                ? []
+                : [preference(execution(caseId).executionId, state)];
+            });
+            const withFacts = await familyOutcomesFromLedger(
+              ledger({ ...base, preferences }),
+              plan(true),
+              replay(price),
+              ceilings,
+              policy,
+            );
+            expect(decisionView(withFacts.families)).toEqual(expected);
+            expect(withFacts.allVerdicts).toEqual(without.allVerdicts);
+            const readout = withFacts.families[0]!.preference;
+            if (price === "pricier") {
+              // The facts are linked: every differing held-out case is asked
+              // and only current-rubric facts on them count.
+              expect(readout?.status).toBe("measured");
+              if (readout?.status === "measured") {
+                const differing = ["h00", "h01"].filter((caseId) =>
+                  failed.has(caseId),
+                );
+                expect(readout.asked).toBe(differing.length);
+                const answered = differing.filter((caseId) => {
+                  const state = states[VARIABLE.indexOf(caseId)]!;
+                  return state !== "absent" && state !== "old_rubric";
+                }).length;
+                expect(readout.asked - readout.unanswered).toBe(answered);
+                if (answered > 0) measured += 1;
+              }
+            } else {
+              expect(readout).toBeUndefined();
+            }
+            checked += 1;
+          }
+        }
+      }
+    }
+    expect(checked).toBe(2 * 2 * 16 * 6 ** 4);
+    expect(measured).toBeGreaterThan(0);
+    // The domain reaches every decision the gates can give here.
+    expect([...displays].sort()).toEqual([
+      "inconclusive",
+      "recommend",
+      "recommend (report only)",
+      "reject",
+    ]);
+  });
+});
+
+describe("judge preference readout", () => {
+  // Held-out cases h00..h07 differ; the rest of the ledger passes the gate.
+  function differingLedger(
+    outcomes: readonly (PreferenceState | undefined)[],
+    extra: { executions?: Execution[]; assessments?: Assessment[] } = {},
+  ) {
+    const differing = new Set(
+      outcomes.map((_, index) => `h${String(index).padStart(2, "0")}`),
+    );
+    const executions = cases.map(({ caseId }, index) =>
+      execution(caseId, {
+        // Every other differing answer is longer than the accepted one.
+        output: index % 2 === 0 ? "a much longer candidate answer" : "short",
+      }),
+    );
+    return ledger({
+      executions: [...executions, ...(extra.executions ?? [])],
+      assessments: [
+        ...executions.map(({ executionId, caseId }) =>
+          gate(executionId, !differing.has(caseId)),
+        ),
+        ...(extra.assessments ?? []),
+      ],
+      preferences: outcomes.flatMap((state, index) =>
+        state === undefined || state === "absent"
+          ? []
+          : [
+              preference(
+                execution(`h${String(index).padStart(2, "0")}`).executionId,
+                state,
+              ),
+            ],
+      ),
+    });
+  }
+
+  it("counts every bucket over the differing held-out cases and adds the interval from six decisive cases", async () => {
+    const { families } = await familyOutcomesFromLedger(
+      differingLedger([
+        "candidate",
+        "candidate",
+        "candidate",
+        "candidate",
+        "candidate",
+        "accepted",
+        "no_preference",
+        "inconsistent",
+        "old_rubric",
+        "absent",
+      ]),
+      plan(false),
+      replay("pricier"),
+      ceilings,
+      policy,
+    );
+    const readout = families[0]!.preference;
+    expect(readout).toMatchObject({
+      status: "measured",
+      split: "holdout",
+      judgeModels: ["gamma/judge"],
+      asked: 10,
+      candidate: 5,
+      accepted: 1,
+      noPreference: 1,
+      inconsistent: 1,
+      unanswered: 2,
+      // Of the preferred h00..h04, the longer answers are h00, h02 and h04.
+      candidateLongerWhenPreferred: 3,
+    });
+    expect(readout?.status === "measured" && readout.interval).toEqual({
+      lower: expect.closeTo(0.4365, 3),
+      upper: expect.closeTo(0.9699, 3),
+    });
+    expect(readout?.status === "measured" && readout.cases).toEqual([
+      { caseId: "h00", outcome: "candidate" },
+      { caseId: "h01", outcome: "candidate" },
+      { caseId: "h02", outcome: "candidate" },
+      { caseId: "h03", outcome: "candidate" },
+      { caseId: "h04", outcome: "candidate" },
+      { caseId: "h05", outcome: "accepted" },
+      { caseId: "h06", outcome: "no_preference" },
+      { caseId: "h07", outcome: "inconsistent" },
+      { caseId: "h08", outcome: "unanswered" },
+      { caseId: "h09", outcome: "unanswered" },
+    ]);
+  });
+
+  it("gives no interval below six decisive cases", async () => {
+    const { families } = await familyOutcomesFromLedger(
+      differingLedger([
+        "candidate",
+        "candidate",
+        "candidate",
+        "accepted",
+        "accepted",
+      ]),
+      plan(false),
+      replay("pricier"),
+      ceilings,
+      policy,
+    );
+    expect(families[0]!.preference).toMatchObject({
+      asked: 5,
+      candidate: 3,
+      accepted: 2,
+    });
+    expect(families[0]!.preference).not.toHaveProperty("interval");
+  });
+
+  it("ignores Mode B confirmation executions", async () => {
+    const confirmExecution = execution("h20", { selectionStage: "confirm" });
+    const plain = await familyOutcomesFromLedger(
+      differingLedger(["candidate", "accepted"]),
+      plan(true),
+      replay("pricier"),
+      ceilings,
+      policy,
+    );
+    const withModeB = await familyOutcomesFromLedger(
+      differingLedger(["candidate", "accepted"], {
+        executions: [confirmExecution],
+        assessments: [gate(confirmExecution.executionId, false)],
+      }),
+      plan(true),
+      replay("pricier"),
+      ceilings,
+      policy,
+    );
+    expect(withModeB.families[0]!.preference).toEqual(
+      plain.families[0]!.preference,
+    );
+    expect(withModeB.families[0]!.screening).toEqual(
+      plain.families[0]!.screening,
+    );
+  });
+
+  it("is not measured under an external evaluator", async () => {
+    const { families } = await familyOutcomesFromLedger(
+      differingLedger(["candidate"]),
+      plan(true),
+      replay("pricier", "promptfoo"),
+      ceilings,
+      policy,
+    );
+    expect(families[0]!.preference).toEqual({
+      status: "not_measured",
+      reason: "external_evaluator",
+    });
+  });
+
+  it("is absent for a winner that does not cost more", async () => {
+    const { families } = await familyOutcomesFromLedger(
+      differingLedger(["candidate"]),
+      plan(true),
+      replay("cheaper"),
+      ceilings,
+      policy,
+    );
+    expect(families[0]).not.toHaveProperty("preference");
+    expect(families[0]!.screening).toEqual([
+      {
+        candidateId,
+        usdPerMillion: 0.5,
+        costsMore: false,
+        passes: SHORTLIST_CASES,
+        trials: SHORTLIST_CASES,
+        passedScreen: true,
+        outcome: "winner",
+      },
+    ]);
+  });
+
+  it("writes screening rows with the shortlist-half readout only when candidates were named", async () => {
+    const named = await familyOutcomesFromLedger(
+      differingLedger(["candidate"]),
+      plan(true),
+      replay("pricier"),
+      ceilings,
+      policy,
+    );
+    expect(named.families[0]!.screening).toEqual([
+      {
+        candidateId,
+        usdPerMillion: 2,
+        costsMore: true,
+        passes: SHORTLIST_CASES,
+        trials: SHORTLIST_CASES,
+        passedScreen: true,
+        outcome: "winner",
+        preference: {
+          status: "measured",
+          split: "shortlist",
+          judgeModels: [],
+          asked: 0,
+          candidate: 0,
+          accepted: 0,
+          noPreference: 0,
+          inconsistent: 0,
+          unanswered: 0,
+          candidateLongerWhenPreferred: 0,
+          cases: [],
+        },
+      },
+    ]);
+    const automatic = await familyOutcomesFromLedger(
+      differingLedger(["candidate"]),
+      plan(false),
+      replay("pricier"),
+      ceilings,
+      policy,
+    );
+    expect(automatic.families[0]).not.toHaveProperty("screening");
+  });
+});

@@ -38,6 +38,7 @@ import {
   type Execution,
   type JsonValue,
   type Ledger,
+  type PreferenceJudgment,
   type LifecycleEvent,
   type RequestAttempt,
   type RunMeta,
@@ -53,8 +54,10 @@ import {
   minimumTrialsForFloor,
   NoNeutralJudgeError,
   pickJudges,
+  PREFERENCE_RUBRIC_VERSION,
   ReleaseGatePolicy,
   selectWinner,
+  wilson,
   type AggregationFact,
   type AbstainReasonDetails,
   type Diagnosis,
@@ -78,8 +81,10 @@ import {
   PlanRouteUnavailableError,
   planRouteVendors,
   ProviderConfigurationError,
+  recordedAnswerText,
   releaseDateCount,
   replayModeA,
+  replayPreferences,
   resolveCurrentModel,
   roundUsd,
   shortlist,
@@ -132,6 +137,7 @@ import {
   applyListPrices,
   applySwaps as applyPreparedSwaps,
   pricierThanRecorded,
+  usdPerMillion,
   type ApplyCascadeStatus,
   type ApplyResult,
   type ApplyVerdict,
@@ -520,6 +526,52 @@ const referenceCeilingSchema = z.strictObject({
   referenceCount: z.number().int().nonnegative(),
   verifiedCuratedReferences: z.number().int().nonnegative(),
 });
+// The judge's preference between a candidate that costs more and the
+// accepted output. It is the judge's opinion and never feeds a gate.
+const preferenceReadoutSchema = z.discriminatedUnion("status", [
+  z.strictObject({
+    status: z.literal("measured"),
+    split: z.enum(["shortlist", "holdout"]),
+    judgeModels: z.array(z.string().min(1)),
+    asked: z.number().int().nonnegative(),
+    candidate: z.number().int().nonnegative(),
+    accepted: z.number().int().nonnegative(),
+    noPreference: z.number().int().nonnegative(),
+    inconsistent: z.number().int().nonnegative(),
+    unanswered: z.number().int().nonnegative(),
+    candidateLongerWhenPreferred: z.number().int().nonnegative(),
+    interval: z
+      .strictObject({ lower: z.number(), upper: z.number() })
+      .optional(),
+    cases: z.array(
+      z.strictObject({
+        caseId: z.string().min(1),
+        outcome: z.enum([
+          "candidate",
+          "accepted",
+          "no_preference",
+          "inconsistent",
+          "unanswered",
+        ]),
+      }),
+    ),
+  }),
+  z.strictObject({
+    status: z.literal("not_measured"),
+    reason: z.literal("external_evaluator"),
+  }),
+]);
+type PreferenceReadout = z.infer<typeof preferenceReadoutSchema>;
+const screeningRowSchema = z.strictObject({
+  candidateId: z.string().min(1),
+  usdPerMillion: z.number().nonnegative().nullable(),
+  costsMore: z.boolean(),
+  passes: z.number().int().nonnegative(),
+  trials: z.number().int().nonnegative(),
+  passedScreen: z.boolean(),
+  outcome: z.enum(["screened_out", "winner", "not_sent_to_holdout"]),
+  preference: preferenceReadoutSchema.optional(),
+});
 const familyOutcomeSchema = z.strictObject({
   familyId: z.string().min(1),
   verdict: z.custom<FamilyVerdict>(isFamilyVerdict),
@@ -544,6 +596,8 @@ const familyOutcomeSchema = z.strictObject({
       recordedUsdPerMillion: z.number().nonnegative(),
     })
     .optional(),
+  screening: z.array(screeningRowSchema).optional(),
+  preference: preferenceReadoutSchema.optional(),
   confirmation: z
     .strictObject({
       status: z.enum([
@@ -801,6 +855,8 @@ interface FamilyOutcome {
     candidateUsdPerMillion: number;
     recordedUsdPerMillion: number;
   };
+  screening?: z.infer<typeof screeningRowSchema>[];
+  preference?: PreferenceReadout;
   confirmation?: {
     status:
       "not_required" | "blocked" | "confirmed" | "isolated" | "inconclusive";
@@ -4171,6 +4227,30 @@ async function executeReplay(
     runId,
     authorizedTotalUsd: context.maxCostUsd,
   });
+  const groupJudge = (candidateFamily: string, referenceFamily: string) => ({
+    rankedModels: pickJudges(judgeCatalog, {
+      candidateFamily,
+      referenceFamily,
+    }).map((judgeModel) => ({
+      judgeModel,
+      supportsStructuredOutput:
+        isPlanRouteKind(routes.judge.provider.providerId) ||
+        judgeCatalog.find(({ id }) => id === judgeModel)!
+          .supportsStructuredOutput,
+      ...judgeLimits(judgeCatalog, judgeModel),
+    })),
+    warning: (code: string, message: string) =>
+      context.reporter.warning(code, message),
+    providerId: routes.judge.provider.providerId,
+    chat: judgeChat(routes.judge.provider, judgeCatalog),
+  });
+  const storedCandidates = candidates.map((assignment) => {
+    const pricing = currentPricingByStepId.get(assignment.stepId);
+    return {
+      ...assignment,
+      ...(pricing === undefined ? {} : { currentPricing: pricing }),
+    };
+  });
   let completed = 0;
   let skipped = 0;
   const substituted: SubstitutedResponse[] = [];
@@ -4214,23 +4294,7 @@ async function executeReplay(
       const judge =
         referenceFamily === undefined
           ? undefined
-          : {
-              rankedModels: pickJudges(judgeCatalog, {
-                candidateFamily,
-                referenceFamily,
-              }).map((judgeModel) => ({
-                judgeModel,
-                supportsStructuredOutput:
-                  isPlanRouteKind(routes.judge.provider.providerId) ||
-                  judgeCatalog.find(({ id }) => id === judgeModel)!
-                    .supportsStructuredOutput,
-                ...judgeLimits(judgeCatalog, judgeModel),
-              })),
-              warning: (code: string, message: string) =>
-                context.reporter.warning(code, message),
-              providerId: routes.judge.provider.providerId,
-              chat: judgeChat(routes.judge.provider, judgeCatalog),
-            };
+          : groupJudge(candidateFamily, referenceFamily);
       const result = await replayModeA({
         steps: replaySteps(split),
         cases: plan.cases,
@@ -4295,13 +4359,93 @@ async function executeReplay(
       }
     }
   };
+  // The judge's preference for candidates that cost more than the recorded
+  // model, once per (candidate family, reference family) group as gate
+  // judging runs. Families with no such candidate make no call.
+  const runPreferences = async (): Promise<void> => {
+    const pricierByFamily = new Map(
+      Object.keys(plan.sampleSizes).map((familyId) => {
+        const ids = new Set(
+          plan.steps
+            .filter((step) => step.family === familyId)
+            .flatMap(
+              ({ stepId }) =>
+                candidates.find((assignment) => assignment.stepId === stepId)
+                  ?.candidates ?? [],
+            )
+            .map(({ id }) => id),
+        );
+        return [
+          familyId,
+          new Set(
+            [...ids].filter(
+              (id) =>
+                reportOnlyFor(
+                  familyListPricing(plan, storedCandidates, familyId, id),
+                ) !== undefined,
+            ),
+          ),
+        ] as const;
+      }),
+    );
+    const groups = new Map<
+      string,
+      { readonly candidateFamily: string; readonly referenceFamily: string }
+    >();
+    for (const { stepId, candidates: stepCandidates } of candidates) {
+      const familyId = plan.steps.find(
+        (step) => step.stepId === stepId,
+      )?.family;
+      for (const { id, family: candidateFamily } of stepCandidates) {
+        if (familyId === undefined || !pricierByFamily.get(familyId)?.has(id)) {
+          continue;
+        }
+        const group = {
+          candidateFamily,
+          referenceFamily: referenceFamilyByStepId.get(stepId)!,
+        };
+        groups.set(JSON.stringify(group), group);
+      }
+    }
+    for (const { candidateFamily, referenceFamily } of groups.values()) {
+      const pricier = [...pricierByFamily].flatMap(([familyId, ids]) => {
+        const stepIds = plan.steps
+          .filter(
+            ({ stepId, family }) =>
+              family === familyId &&
+              referenceFamilyByStepId.get(stepId) === referenceFamily,
+          )
+          .map(({ stepId }) => stepId);
+        const candidateIds = [
+          ...new Set(
+            candidates
+              .filter(({ stepId }) => stepIds.includes(stepId))
+              .flatMap(({ candidates: stepCandidates }) => stepCandidates)
+              .filter(
+                ({ id, family }) => family === candidateFamily && ids.has(id),
+              )
+              .map(({ id }) => id),
+          ),
+        ];
+        return candidateIds.length === 0 ? [] : [{ stepIds, candidateIds }];
+      });
+      await replayPreferences({
+        steps: replaySteps("holdout"),
+        cases: plan.cases,
+        pricier,
+        judge: groupJudge(candidateFamily, referenceFamily),
+        store: context.store,
+        budget,
+      });
+    }
+  };
 
   try {
     await runCells("shortlist", candidates);
     const ledger = await readPipelineLedger(context);
     const shortlistVerdicts = aggregate(
       await materializeAggregationFacts(
-        context,
+        context.release.gate,
         ledger,
         plan,
         candidates,
@@ -4345,6 +4489,11 @@ async function executeReplay(
       }),
     }));
     await runCells("holdout", holdoutCandidates);
+    // After every gate cell, so preference spend never competes with gate
+    // work. Under an external evaluator the readout is not measured.
+    if (externalEvaluator === undefined) {
+      await runPreferences();
+    }
   } finally {
     warnSubstitutedResponses(context, substituted);
   }
@@ -4356,13 +4505,7 @@ async function executeReplay(
     ...(plan.namedCandidates.length === 0
       ? {}
       : { namedCandidates: plan.namedCandidates }),
-    candidates: candidates.map((assignment) => {
-      const pricing = currentPricingByStepId.get(assignment.stepId);
-      return {
-        ...assignment,
-        ...(pricing === undefined ? {} : { currentPricing: pricing }),
-      };
-    }),
+    candidates: storedCandidates,
     evaluation: evaluation(),
     familyBlocks: [...blockedCellsByFamily.entries()]
       .sort(([left], [right]) => compareText(left, right))
@@ -4387,16 +4530,41 @@ async function executeAggregate(
   const replay = await loadReplayOutput(context);
   const ceilings = await loadReferenceCeilings(context, plan);
   const ledger = await readPipelineLedger(context);
+  const { allVerdicts, families } = await familyOutcomesFromLedger(
+    ledger,
+    plan,
+    replay,
+    ceilings,
+    context.release.gate,
+  );
+  await writeFamilyVerdicts(context, families);
+  const key = artifactKey(context, "aggregate", `${inputDigestValue}-${runId}`);
+  await putImmutableJson(context.store, key, { allVerdicts, families });
+  return key;
+}
+
+type PreferenceCaseOutcome = PreferenceJudgment["outcome"] | "unanswered";
+
+// Verdicts, gates and selection come from executions and gate assessments
+// only. The screening rows and the judge preference are attached afterwards
+// and read nothing back into them.
+export async function familyOutcomesFromLedger(
+  ledger: Ledger,
+  plan: z.infer<typeof replayPlanSchema>,
+  replay: z.infer<typeof replayOutputSchema>,
+  ceilings: readonly ReferenceCeiling[],
+  policy: ReleaseGatePolicy,
+): Promise<{ allVerdicts: FamilyVerdict[]; families: FamilyOutcome[] }> {
   const allVerdicts = aggregate(
     await materializeAggregationFacts(
-      context,
+      policy,
       ledger,
       plan,
       replay.candidates,
       replay.evaluation,
       ceilings,
     ),
-    aggregateOptions(context.release.gate),
+    aggregateOptions(policy),
     ledger.cascadeFindings,
   );
   const families = buildFamilyOutcomes(
@@ -4405,12 +4573,208 @@ async function executeAggregate(
     replay.candidates,
     replay.familyBlocks,
     ceilings,
-    context.release.gate,
+    policy,
+  ).map((family): FamilyOutcome => {
+    const readout = (candidateId: string, split: "shortlist" | "holdout") =>
+      replay.evaluation.evaluatorKind === "judge"
+        ? preferenceReadout(ledger, plan, family.familyId, candidateId, split)
+        : ({ status: "not_measured", reason: "external_evaluator" } as const);
+    const costsMore = (candidateId: string) =>
+      reportOnlyFor(
+        familyListPricing(
+          plan,
+          replay.candidates,
+          family.familyId,
+          candidateId,
+        ),
+      ) !== undefined;
+    const screening = screeningRows(
+      plan,
+      replay.candidates,
+      allVerdicts,
+      family,
+      (candidateId) =>
+        costsMore(candidateId) ? readout(candidateId, "shortlist") : undefined,
+    );
+    const winner = family.verdict.candidateId;
+    return {
+      ...family,
+      ...(screening === undefined ? {} : { screening }),
+      ...(costsMore(winner) ? { preference: readout(winner, "holdout") } : {}),
+    };
+  });
+  return { allVerdicts, families };
+}
+
+// One row per candidate of the family from its shortlist-half verdict. A
+// family that stopped before selection carries a placeholder verdict with no
+// cases and gets no rows. Rows are written only when candidates were named,
+// so a default run's outcomes stay as they were.
+function screeningRows(
+  plan: z.infer<typeof replayPlanSchema>,
+  candidates: z.infer<typeof replayOutputSchema>["candidates"],
+  allVerdicts: readonly FamilyVerdict[],
+  family: FamilyOutcome,
+  preference: (candidateId: string) => PreferenceReadout | undefined,
+): FamilyOutcome["screening"] {
+  if (
+    plan.namedCandidates.length === 0 ||
+    family.verdict.caseIds.length === 0
+  ) {
+    return undefined;
+  }
+  const passed = new Set(family.selection.shortlistedCandidateIds);
+  const winner =
+    family.selection.status === "no_shortlist_passer"
+      ? undefined
+      : family.selection.confirmedCandidateId;
+  const rows = allVerdicts
+    .filter(
+      (verdict) =>
+        verdict.familyId === family.familyId &&
+        verdict.corpusSplit === "shortlist",
+    )
+    .sort(
+      (left, right) =>
+        left.candidateCostUsd - right.candidateCostUsd ||
+        compareText(left.candidateId, right.candidateId),
+    )
+    .map((verdict) => {
+      const kind = verdict.evaluatorKinds.find(
+        ({ evaluatorKind }) => evaluatorKind === verdict.weakestEvaluatorKind,
+      );
+      const model = familyListPricing(
+        plan,
+        candidates,
+        family.familyId,
+        verdict.candidateId,
+      ).candidate;
+      const readout = preference(verdict.candidateId);
+      return {
+        candidateId: verdict.candidateId,
+        usdPerMillion:
+          model === null
+            ? null
+            : usdPerMillion(blendedPrice({ pricing: model })!),
+        costsMore: readout !== undefined,
+        passes: kind?.passes ?? 0,
+        trials: kind?.trials ?? 0,
+        passedScreen: passed.has(verdict.candidateId),
+        outcome:
+          verdict.candidateId === winner
+            ? ("winner" as const)
+            : passed.has(verdict.candidateId)
+              ? ("not_sent_to_holdout" as const)
+              : ("screened_out" as const),
+        ...(readout === undefined ? {} : { preference: readout }),
+      };
+    });
+  return rows.length === 0 ? undefined : rows;
+}
+
+// The judge's preference on the cases where the candidate's answer was not
+// judged equivalent to the accepted output. Only Mode A replay cases of the
+// split count; Mode B confirmation executions never get a preference call.
+function preferenceReadout(
+  ledger: Ledger,
+  plan: z.infer<typeof replayPlanSchema>,
+  familyId: string,
+  candidateId: string,
+  split: "shortlist" | "holdout",
+): PreferenceReadout {
+  const evidenceQuestionByStep = new Map(
+    plan.steps
+      .filter((step) => step.family === familyId)
+      .map(({ stepId, evidenceQuestionId }) => [stepId, evidenceQuestionId]),
   );
-  await writeFamilyVerdicts(context, families);
-  const key = artifactKey(context, "aggregate", `${inputDigestValue}-${runId}`);
-  await putImmutableJson(context.store, key, { allVerdicts, families });
-  return key;
+  const acceptedByCase = new Map(
+    plan.cases.map((item) => [
+      JSON.stringify([item.stepId, item.caseId]),
+      recordedAnswerText(item.referenceOutput),
+    ]),
+  );
+  const differing = new Set(
+    ledger.assessments
+      .filter(
+        ({ metricName, evaluatorIdentity, passed }) =>
+          metricName === "replacement-quality" &&
+          evaluatorIdentity === undefined &&
+          !passed,
+      )
+      .map(({ executionId }) => executionId),
+  );
+  const preferences = new Map<string, PreferenceJudgment>();
+  for (const fact of [...ledger.preferences].sort((left, right) =>
+    compareText(left.preferenceId, right.preferenceId),
+  )) {
+    if (
+      fact.rubricVersion === PREFERENCE_RUBRIC_VERSION &&
+      !preferences.has(fact.executionId)
+    ) {
+      preferences.set(fact.executionId, fact);
+    }
+  }
+  const cases = ledger.executions
+    .filter(
+      (execution) =>
+        execution.selectionStage === split &&
+        execution.candidateId === candidateId &&
+        evidenceQuestionByStep.get(execution.stepId) ===
+          execution.evidenceQuestionId &&
+        execution.terminalOutcome === "success" &&
+        execution.attribution === "ok" &&
+        typeof execution.finalOutput === "string" &&
+        differing.has(execution.executionId) &&
+        acceptedByCase.has(
+          JSON.stringify([execution.stepId, execution.caseId]),
+        ),
+    )
+    .sort(
+      (left, right) =>
+        compareText(left.caseId, right.caseId) ||
+        compareText(left.executionId, right.executionId),
+    )
+    .map((execution) => {
+      const fact = preferences.get(execution.executionId);
+      return {
+        caseId: execution.caseId,
+        outcome: (fact?.outcome ?? "unanswered") as PreferenceCaseOutcome,
+        judgeModel: fact?.judgeModel,
+        candidateLonger:
+          (execution.finalOutput as string).length >
+          acceptedByCase.get(
+            JSON.stringify([execution.stepId, execution.caseId]),
+          )!.length,
+      };
+    });
+  const count = (outcome: PreferenceCaseOutcome) =>
+    cases.filter((item) => item.outcome === outcome).length;
+  const candidate = count("candidate");
+  const accepted = count("accepted");
+  const decisive = candidate + accepted;
+  // Too few decisive cases say nothing either way; the interval is shown
+  // only from six on.
+  const interval = decisive >= 6 ? wilson(candidate, decisive) : undefined;
+  return {
+    status: "measured",
+    split,
+    judgeModels: [
+      ...new Set(cases.flatMap(({ judgeModel }) => judgeModel ?? [])),
+    ].sort(compareText),
+    asked: cases.length,
+    candidate,
+    accepted,
+    noPreference: count("no_preference"),
+    inconsistent: count("inconsistent"),
+    unanswered: count("unanswered"),
+    candidateLongerWhenPreferred: cases.filter(
+      (item) => item.outcome === "candidate" && item.candidateLonger,
+    ).length,
+    ...(interval === undefined
+      ? {}
+      : { interval: { lower: interval.lower, upper: interval.upper } }),
+    cases: cases.map(({ caseId, outcome }) => ({ caseId, outcome })),
+  };
 }
 
 function buildFamilyOutcomes(
@@ -4561,7 +4925,11 @@ export function clearedEveryGate(
 // records, as the replay stage resolved them in the catalog.
 function familyListPricing(
   plan: z.infer<typeof replayPlanSchema>,
-  candidates: z.infer<typeof replayOutputSchema>["candidates"],
+  candidates: readonly {
+    readonly stepId: string;
+    readonly candidates: readonly Pick<ModelCatalogEntry, "id" | "pricing">[];
+    readonly currentPricing?: ModelPricing | null;
+  }[],
   familyId: string,
   candidateId: string,
 ): {
@@ -5078,26 +5446,16 @@ async function executeConfirm(
 
   const ledger = await readPipelineLedger(context);
   const ceilings = await loadReferenceCeilings(context, plan);
-  const allVerdicts = aggregate(
-    await materializeAggregationFacts(
-      context,
-      ledger,
-      plan,
-      replay.candidates,
-      replay.evaluation,
-      ceilings,
-    ),
-    aggregateOptions(context.release.gate),
-    ledger.cascadeFindings,
-  );
-  const families = buildFamilyOutcomes(
+  // Mode B makes no preference calls; the readout comes from the Mode A
+  // replay cases, as in the aggregate stage.
+  const { allVerdicts, families: outcomes } = await familyOutcomesFromLedger(
+    ledger,
     plan,
-    allVerdicts,
-    replay.candidates,
-    replay.familyBlocks,
+    replay,
     ceilings,
     context.release.gate,
-  ).map((family) => {
+  );
+  const families = outcomes.map((family) => {
     const confirmation = confirmations.get(family.familyId);
     if (confirmation !== undefined) {
       const abstainReason = confirmationAbstentions.get(family.familyId);
@@ -5518,7 +5876,7 @@ async function persistEvaluatorMetrics(
 }
 
 async function materializeAggregationFacts(
-  context: PipelineContext,
+  policy: ReleaseGatePolicy,
   ledger: Ledger,
   plan: z.infer<typeof replayPlanSchema>,
   candidates: readonly StepShortlist[],
@@ -5624,7 +5982,7 @@ async function materializeAggregationFacts(
               )!,
             }
           : {}),
-        gatePolicyVersion: context.release.gate.gatePolicyVersion,
+        gatePolicyVersion: policy.gatePolicyVersion,
         familyId: family,
         candidateFamily: selected.family,
         evaluatorKind: evaluation.evaluatorKind,
@@ -6789,7 +7147,7 @@ async function buildReport(
   const replay = await loadReplayOutput(context);
   const replayedCorpus = await resolveCheckpointedPipelineCorpus(context);
   const aggregationFacts = await materializeAggregationFacts(
-    context,
+    context.release.gate,
     ledger,
     plan,
     replay.candidates,

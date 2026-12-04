@@ -118,15 +118,13 @@ export function applyListPrices(
   };
 }
 
-function usdPerMillion(pricePerToken: number): number {
+export function usdPerMillion(pricePerToken: number): number {
   return Number((pricePerToken * 1e6).toPrecision(12));
 }
 
 // The candidate price against the cheapest recorded price it exceeds, or
 // undefined when it costs more at no call site with a known price.
-export function pricierThanRecorded(
-  prices: ApplyListPrices,
-):
+export function pricierThanRecorded(prices: ApplyListPrices):
   | {
       readonly candidateUsdPerMillion: number;
       readonly recordedUsdPerMillion: number;
