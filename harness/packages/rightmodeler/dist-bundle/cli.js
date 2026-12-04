@@ -35289,7 +35289,7 @@ function aiSdkStep(span) {
   if (!Array.isArray(prompt)) {
     throw new TraceAdaptError(
       format,
-      `${label2} has no ai.prompt.messages; keep telemetry recordInputs enabled`
+      `${label2} has no ai.prompt.messages; keep telemetry recordInputs enabled, or write reference cases (rightmodeler docs reference-cases)`
     );
   }
   const system = [];
@@ -35315,7 +35315,7 @@ function aiSdkStep(span) {
   if (outputKeys.every((key) => attributes[key] === void 0)) {
     throw new TraceAdaptError(
       format,
-      `${label2} has no recorded output; keep telemetry recordOutputs enabled`
+      `${label2} has no recorded output; keep telemetry recordOutputs enabled, or write reference cases (rightmodeler docs reference-cases)`
     );
   }
   const parts = objectOutput ? [{ type: "text", content: String(attributes["ai.response.object"]) }] : outputParts(attributes, label2);
@@ -40140,8 +40140,7 @@ function valueSpansForKeys(content, keyPattern, allowWrapper) {
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
-function constantSpans(content, identifier, expectedValue, callOffset, isPython) {
-  const masked = scanSource(content).mask;
+function bindingCount(masked, identifier) {
   const escapedIdentifier = escapeRegExp(identifier);
   const bindingPatterns = [
     new RegExp(`\\b(?:const|let|var)\\s+${escapedIdentifier}\\b`, "g")
@@ -40151,10 +40150,14 @@ function constantSpans(content, identifier, expectedValue, callOffset, isPython)
       new RegExp(`^\\s*${escapedIdentifier}(?:\\s*:\\s*[^=\\n]+)?\\s*=`, "gm")
     );
   }
-  const bindingCount = bindingPatterns.reduce(
+  return bindingPatterns.reduce(
     (count2, pattern) => count2 + [...masked.matchAll(pattern)].length,
     0
   );
+}
+function constantSpans(content, identifier, expectedValue, callOffset, isPython) {
+  const masked = scanSource(content).mask;
+  const escapedIdentifier = escapeRegExp(identifier);
   const parameterLists = [
     ...masked.matchAll(/\b(?:async\s+)?(?:function|def)\b[^\n(]*\(([^)]*)\)/g),
     ...masked.matchAll(/\(([^()]*)\)\s*(?:=>|\{)/g),
@@ -40164,7 +40167,7 @@ function constantSpans(content, identifier, expectedValue, callOffset, isPython)
   const identifierUses = [
     ...masked.matchAll(new RegExp(`\\b${escapedIdentifier}\\b`, "g"))
   ];
-  if (bindingCount !== 1 || identifierUses.length !== 2 || parameterLists.some((match) => identifierPattern.test(match[1] ?? "")) || new RegExp(`\\b${escapedIdentifier}\\b\\s*=>`).test(masked)) {
+  if (bindingCount(masked, identifier) !== 1 || identifierUses.length !== 2 || parameterLists.some((match) => identifierPattern.test(match[1] ?? "")) || new RegExp(`\\b${escapedIdentifier}\\b\\s*=>`).test(masked)) {
     return null;
   }
   const patterns = [
@@ -40242,7 +40245,7 @@ function locateReplacement(content, candidate, request) {
     if (!candidate.normalizedCallShape.argumentKeys.some(
       (key) => ["model", "model_name"].includes(key)
     )) {
-      return null;
+      return candidate.modelId === void 0 ? "model_outside_call" : null;
     }
     const lineEnd = content.indexOf("\n", start);
     const maskedLine = scanSource(
@@ -40279,6 +40282,9 @@ function locateReplacement(content, candidate, request) {
     return { ...direct[0], from: request.fromModel, to: request.toModel };
   }
   if (direct.length > 1) return null;
+  if (callOffset !== null && !spans.some(({ start: start2 }) => ['"', "'"].includes(content[start2 - 1] ?? "")) && (candidate.modelId === void 0 || /^[A-Za-z_$][\w$]*$/.test(candidate.modelId) && bindingCount(scanSource(content).mask, candidate.modelId) === 0)) {
+    return "model_outside_call";
+  }
   if (candidate.modelId === void 0 || !/^[A-Za-z_$][\w$]*$/.test(candidate.modelId) || request.stepRecord.currentModel !== candidate.modelId) {
     return null;
   }
@@ -40312,7 +40318,10 @@ function freshCandidate(content, path, stepRecord, projectId3) {
   );
   if (candidates.length !== 1) return null;
   const candidate = candidates[0].candidate;
-  return collapsed.some(({ kept }) => kept === candidate) ? null : candidate;
+  return {
+    candidate,
+    calls: 1 + collapsed.filter(({ kept }) => kept === candidate).reduce((count2, { dropped }) => count2 + dropped.length, 0)
+  };
 }
 function buildSwapDiff({
   repoDir,
@@ -40336,14 +40345,28 @@ function buildSwapDiff({
     }
     const replacements = [];
     let stale = false;
+    let failure2;
     for (const swap of fileSwaps) {
-      const candidate = freshCandidate(
-        before,
-        path,
-        swap.stepRecord,
-        projectId3
-      );
-      const replacement = candidate === null ? null : locateReplacement(before, candidate, swap);
+      const fresh = freshCandidate(before, path, swap.stepRecord, projectId3);
+      if (fresh === null) {
+        stale = true;
+        break;
+      }
+      const { candidate, calls } = fresh;
+      if (calls > 1) {
+        failure2 = {
+          path,
+          reason: "ambiguous_call_site",
+          line: candidate.line,
+          calls
+        };
+        break;
+      }
+      const replacement = locateReplacement(before, candidate, swap);
+      if (replacement === "model_outside_call") {
+        failure2 = { path, reason: replacement, line: candidate.line };
+        break;
+      }
       if (replacement === null) {
         stale = true;
         break;
@@ -40356,6 +40379,10 @@ function buildSwapDiff({
         break;
       }
       if (duplicate === void 0) replacements.push(replacement);
+    }
+    if (failure2 !== void 0) {
+      results.push(failure2);
+      continue;
     }
     replacements.sort((left, right) => left.start - right.start);
     if (stale || replacements.some(
@@ -41568,16 +41595,40 @@ async function applySwaps({
     }
   }
   const diffResults = buildSwapDiff({ repoDir, projectId, swaps, sources });
-  const stale = diffResults.flatMap(
-    (result2) => "reason" in result2 ? [result2.path] : []
+  const failures = diffResults.flatMap(
+    (result2) => "reason" in result2 ? [result2] : []
   );
+  const stale = failures.flatMap(
+    (failure2) => failure2.reason === "stale_location" ? [failure2.path] : []
+  );
+  const reasons = [];
   if (selected.some(({ swaps: familySwaps }) => familySwaps.length === 0) || stale.length > 0) {
-    return refusal(
-      "stale_location",
-      "At least one proposed swap no longer has one fresh source location.",
-      { paths: stale }
-    );
+    reasons.push({
+      code: "stale_location",
+      message: "At least one proposed swap no longer has one fresh source location.",
+      detail: { paths: stale }
+    });
   }
+  for (const failure2 of failures) {
+    if (failure2.reason === "model_outside_call") {
+      reasons.push({
+        code: failure2.reason,
+        message: `The model for ${failure2.path}:${failure2.line} is set outside the call (a lookup table, a helper or a variable), so rightmodeler cannot edit it. Change the model identifier where it is defined.`,
+        detail: { path: failure2.path, line: failure2.line }
+      });
+    } else if (failure2.reason === "ambiguous_call_site") {
+      reasons.push({
+        code: failure2.reason,
+        message: `The call site ${failure2.path}:${failure2.line} stands for ${failure2.calls} calls with the same shape, so the swap cannot be placed on one of them. Give each call its own literal telemetry functionId, or move the calls into separate functions, and run init again.`,
+        detail: {
+          path: failure2.path,
+          line: failure2.line,
+          calls: failure2.calls
+        }
+      });
+    }
+  }
+  if (reasons.length > 0) return { status: "refused", reasons };
   const files = diffResults;
   const lint = lintSwapDiff({ files: lintFiles(files) });
   if (!lint.pass) return lintRefusal(lint.violations);
@@ -46222,6 +46273,7 @@ var SCAN_REVISION = "scan-call-sites-v2";
 var TRACE_BINDING_REVISION = "trace-key-first-v1";
 var TRACE_READER_REVISION = "gateway-exclusions-v1";
 var API_KEY_ENV_DEFAULT = "RIGHTMODELER_API_KEY";
+var USAGE_UNAVAILABLE_REMEDY = "Publish a corpus version built from traces that include token usage. In reference cases, set usage.prompt_tokens and usage.completion_tokens on every line.";
 function auditResultKey(projectId3) {
   return `${setupPrefix(projectId3)}audit-result.json`;
 }
@@ -47856,7 +47908,7 @@ function missingTracesPath() {
     exitCode: 2,
     code: "missing_traces_path",
     message: "A trace input path is required when ingest is reached.",
-    remedy: `Pass --traces <path> with a trace file in one of the supported formats: ${traceAdapters.map(({ name }) => name).join(", ")}.`
+    remedy: `Pass --traces <path> with a trace file in one of the supported formats: ${traceAdapters.map(({ name }) => name).join(", ")}. If your app does not record prompts and outputs, write reference cases instead: run rightmodeler docs reference-cases.`
   });
 }
 function missingTraceInput(path) {
@@ -48583,7 +48635,7 @@ function requireReplayUsage(usage2, corpusCase) {
       exitCode: 2,
       code: "active_corpus_usage_unavailable",
       message: `Active corpus case has no recorded token usage: ${corpusCase.caseId}`,
-      remedy: "Publish a corpus version built from traces that include token usage."
+      remedy: USAGE_UNAVAILABLE_REMEDY
     });
   }
   return value;
@@ -49835,7 +49887,7 @@ function confirmationCases(runs, targetStepId, familyId) {
         exitCode: 2,
         code: "active_corpus_usage_unavailable",
         message: `Trajectory ${run.traceId} has no recorded token usage`,
-        remedy: "Publish a corpus version built from traces that include token usage."
+        remedy: USAGE_UNAVAILABLE_REMEDY
       });
     }
     cases.push({

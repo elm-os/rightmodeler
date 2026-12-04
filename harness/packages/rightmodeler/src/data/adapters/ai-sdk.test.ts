@@ -300,10 +300,20 @@ describe("ai-sdk adapter", () => {
     ]);
 
     expect(noInputs.droppedRecords).toEqual([
-      { recordIndex: 0, reason: expect.stringContaining("recordInputs") },
+      {
+        recordIndex: 0,
+        reason: expect.stringContaining(
+          "has no ai.prompt.messages; keep telemetry recordInputs enabled, or write reference cases (rightmodeler docs reference-cases)",
+        ),
+      },
     ]);
     expect(noOutputs.droppedRecords).toEqual([
-      { recordIndex: 0, reason: expect.stringContaining("recordOutputs") },
+      {
+        recordIndex: 0,
+        reason: expect.stringContaining(
+          "has no recorded output; keep telemetry recordOutputs enabled, or write reference cases (rightmodeler docs reference-cases)",
+        ),
+      },
     ]);
   });
 });

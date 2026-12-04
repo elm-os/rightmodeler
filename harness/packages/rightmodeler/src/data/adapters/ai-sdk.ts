@@ -153,7 +153,7 @@ function aiSdkStep(span: TraceSpan): SpanStep {
   if (!Array.isArray(prompt)) {
     throw new TraceAdaptError(
       format,
-      `${label} has no ai.prompt.messages; keep telemetry recordInputs enabled`,
+      `${label} has no ai.prompt.messages; keep telemetry recordInputs enabled, or write reference cases (rightmodeler docs reference-cases)`,
     );
   }
   const system: string[] = [];
@@ -189,7 +189,7 @@ function aiSdkStep(span: TraceSpan): SpanStep {
   if (outputKeys.every((key) => attributes[key] === undefined)) {
     throw new TraceAdaptError(
       format,
-      `${label} has no recorded output; keep telemetry recordOutputs enabled`,
+      `${label} has no recorded output; keep telemetry recordOutputs enabled, or write reference cases (rightmodeler docs reference-cases)`,
     );
   }
   const parts = objectOutput

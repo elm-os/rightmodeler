@@ -259,6 +259,8 @@ const SCAN_REVISION = "scan-call-sites-v2";
 const TRACE_BINDING_REVISION = "trace-key-first-v1";
 const TRACE_READER_REVISION = "gateway-exclusions-v1";
 const API_KEY_ENV_DEFAULT = "RIGHTMODELER_API_KEY";
+const USAGE_UNAVAILABLE_REMEDY =
+  "Publish a corpus version built from traces that include token usage. In reference cases, set usage.prompt_tokens and usage.completion_tokens on every line.";
 
 function auditResultKey(projectId: string): string {
   return `${setupPrefix(projectId)}audit-result.json`;
@@ -2549,7 +2551,7 @@ function missingTracesPath(): ProtocolError {
     exitCode: 2,
     code: "missing_traces_path",
     message: "A trace input path is required when ingest is reached.",
-    remedy: `Pass --traces <path> with a trace file in one of the supported formats: ${traceAdapters.map(({ name }) => name).join(", ")}.`,
+    remedy: `Pass --traces <path> with a trace file in one of the supported formats: ${traceAdapters.map(({ name }) => name).join(", ")}. If your app does not record prompts and outputs, write reference cases instead: run rightmodeler docs reference-cases.`,
   });
 }
 
@@ -3509,8 +3511,7 @@ function requireReplayUsage(
       exitCode: 2,
       code: "active_corpus_usage_unavailable",
       message: `Active corpus case has no recorded token usage: ${corpusCase.caseId}`,
-      remedy:
-        "Publish a corpus version built from traces that include token usage.",
+      remedy: USAGE_UNAVAILABLE_REMEDY,
     });
   }
   return value;
@@ -5129,8 +5130,7 @@ function confirmationCases(
         exitCode: 2,
         code: "active_corpus_usage_unavailable",
         message: `Trajectory ${run.traceId} has no recorded token usage`,
-        remedy:
-          "Publish a corpus version built from traces that include token usage.",
+        remedy: USAGE_UNAVAILABLE_REMEDY,
       });
     }
     cases.push({
