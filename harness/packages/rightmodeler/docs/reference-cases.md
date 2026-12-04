@@ -84,7 +84,7 @@ Replay sends each case as text. A call site that needs tools or structured outpu
 
 When a call does not name its model in the code, for example because it reads it from a lookup table, rightmodeler takes the model from the cases bound to that call site, when they all name the same one.
 
-A string literal passed to your own helper is read as the model id: with `model: modelFor("router")`, the scanner reads `router` as the call's model. The family then gets the warning `shortlist_current_model_absent` (`Family router: Current model is absent from the provider catalog: router`) and abstains with `provider_catalog_drift`. Pass the key through a constant or a variable instead, as in `model: modelFor(LAYER.router)`.
+A string literal passed to your own helper is read as the model id: with `model: modelFor("router")`, the scanner reads `router` as the call's model. A family whose call sites all pass such a key then gets the warning `shortlist_current_model_absent` (`Family router: Current model is absent from the provider catalog: router`) and abstains with `provider_catalog_drift`. Pass the key through a constant or a variable instead, as in `model: modelFor(LAYER.router)`.
 
 ## What the scanner does not see
 
