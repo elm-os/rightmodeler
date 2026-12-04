@@ -152,12 +152,14 @@ function parsePreferenceOutput(response: string): {
   if (typeof output.reason !== "string") {
     throw new Error("Preference output reason must be a string");
   }
-  if (
-    output.choice !== "1" &&
-    output.choice !== "2" &&
-    output.choice !== "no_preference"
-  ) {
+  // A judge without strict structured output often answers the number 1 or
+  // 2; that is the same answer as the string.
+  const choice =
+    output.choice === 1 || output.choice === 2
+      ? (String(output.choice) as "1" | "2")
+      : output.choice;
+  if (choice !== "1" && choice !== "2" && choice !== "no_preference") {
     throw new Error("Preference output has an invalid choice");
   }
-  return { reason: output.reason, choice: output.choice };
+  return { reason: output.reason, choice };
 }

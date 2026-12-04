@@ -208,7 +208,13 @@ describe("judgePreference requests", () => {
 });
 
 describe("judgePreference parse table", () => {
-  const table: readonly [string, Choice, Choice, Mapped, Mapped][] = [
+  const table: readonly [
+    string,
+    Choice | 1 | 2,
+    Choice | 1 | 2,
+    Mapped,
+    Mapped,
+  ][] = [
     // label: choice in accepted_first, choice in candidate_first, mapped pair
     ["1 then 1", "1", "1", "accepted", "candidate"],
     ["2 then 2", "2", "2", "candidate", "accepted"],
@@ -221,6 +227,9 @@ describe("judgePreference parse table", () => {
       "no_preference",
       "no_preference",
     ],
+    // A judge without strict structured output may answer a number.
+    ["numeric 1 then numeric 1", 1, 1, "accepted", "candidate"],
+    ["numeric 2 then numeric 1", 2, 1, "candidate", "candidate"],
   ];
   for (const [
     label,
@@ -236,16 +245,17 @@ describe("judgePreference parse table", () => {
           : candidateFirstChoice;
         return reply(JSON.stringify({ reason: `said ${choice}`, choice }));
       });
+      // The result always carries the choice as a string.
       expect(result.orders).toEqual([
         {
           order: "accepted_first",
-          choice: acceptedFirstChoice,
+          choice: String(acceptedFirstChoice),
           mapped: a,
           reason: `said ${acceptedFirstChoice}`,
         },
         {
           order: "candidate_first",
-          choice: candidateFirstChoice,
+          choice: String(candidateFirstChoice),
           mapped: c,
           reason: `said ${candidateFirstChoice}`,
         },
@@ -296,7 +306,10 @@ describe("judgePreference malformed output", () => {
     ["an array", '["1"]'],
     ["null", "null"],
     ["a choice outside the enum", '{"reason": "r", "choice": "3"}'],
-    ["a numeric choice", '{"reason": "r", "choice": 1}'],
+    ["a numeric choice outside 1 and 2", '{"reason": "r", "choice": 3}'],
+    ["a numeric choice of 0", '{"reason": "r", "choice": 0}'],
+    ["a fractional choice", '{"reason": "r", "choice": 1.5}'],
+    ["a boolean choice", '{"reason": "r", "choice": true}'],
     ["a tie label", '{"reason": "r", "choice": "tie"}'],
     ["a missing reason", '{"choice": "1"}'],
     ["a missing choice", '{"reason": "r"}'],
