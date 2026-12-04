@@ -74,25 +74,28 @@ function plan(named: boolean): Plan {
   };
 }
 
+const cheaperId = "delta/cheap";
+
 function replay(
   price: keyof typeof prices,
   evaluatorKind: string = "judge",
+  models: readonly { id: string; price: keyof typeof prices }[] = [
+    { id: candidateId, price },
+  ],
 ): Replay {
   return {
     completed: cases.length,
     skipped: 0,
     candidates: steps.map((stepId) => ({
       stepId,
-      candidates: [
-        {
-          id: candidateId,
-          family: "beta",
-          contextLength: 100_000,
-          pricing: prices[price],
-          supportsTools: true,
-          supportsStructuredOutput: true,
-        },
-      ],
+      candidates: models.map((model) => ({
+        id: model.id,
+        family: model.id.split("/")[0]!,
+        contextLength: 100_000,
+        pricing: prices[model.price],
+        supportsTools: true,
+        supportsStructuredOutput: true,
+      })),
       droppedByTop: 0,
       droppedFreeModels: 0,
       droppedByOutputCeiling: 0,
@@ -121,16 +124,21 @@ const ceilings = [
 
 function execution(
   caseId: string,
-  options: { selectionStage?: string; output?: string } = {},
+  options: {
+    selectionStage?: string;
+    output?: string;
+    candidate?: string;
+  } = {},
 ): Execution {
   const item = cases.find((entry) => entry.caseId === caseId)!;
   const selectionStage = options.selectionStage ?? item.split;
+  const candidate = options.candidate ?? candidateId;
   return {
-    executionId: `x-${selectionStage}-${caseId}`,
+    executionId: `x-${selectionStage}-${caseId}${candidate === candidateId ? "" : `-${candidate}`}`,
     evidenceQuestionId,
     caseId,
     stepId: item.stepId,
-    candidateId,
+    candidateId: candidate,
     trajectoryId: `t-${caseId}`,
     corpusSplit: item.split,
     selectionStage,
@@ -301,6 +309,13 @@ describe("judge preference isolation (I3)", () => {
                 expect(readout.asked - readout.unanswered).toBe(answered);
                 if (answered > 0) measured += 1;
               }
+              expect(
+                withFacts.families[0]!.screening?.[0]?.preference,
+              ).toMatchObject({
+                split: "shortlist",
+                asked: ["s00", "s01"].filter((caseId) => failed.has(caseId))
+                  .length,
+              });
             } else {
               expect(readout).toBeUndefined();
             }
@@ -458,8 +473,15 @@ describe("judge preference readout", () => {
   });
 
   it("is not measured under an external evaluator", async () => {
+    const graded = differingLedger(["candidate"]);
     const { families } = await familyOutcomesFromLedger(
-      differingLedger(["candidate"]),
+      {
+        ...graded,
+        assessments: graded.assessments.map((assessment) => ({
+          ...assessment,
+          evaluatorId: "promptfoo",
+        })),
+      },
       plan(true),
       replay("pricier", "promptfoo"),
       ceilings,
@@ -533,5 +555,100 @@ describe("judge preference readout", () => {
       policy,
     );
     expect(automatic.families[0]).not.toHaveProperty("screening");
+  });
+
+  it("reads a screened-out candidate on the shortlist half and gives the family no held-out readout", async () => {
+    const executions = cases
+      .filter(({ split }) => split === "shortlist")
+      .map(({ caseId }) => execution(caseId));
+    const failed = new Set(["s00", "s01", "s02", "s03"]);
+    const { families } = await familyOutcomesFromLedger(
+      ledger({
+        executions,
+        assessments: executions.map(({ executionId, caseId }) =>
+          gate(executionId, !failed.has(caseId)),
+        ),
+        preferences: [
+          preference(execution("s00").executionId, "candidate"),
+          preference(execution("s01").executionId, "accepted"),
+        ],
+      }),
+      plan(true),
+      replay("pricier"),
+      ceilings,
+      policy,
+    );
+    expect(families[0]).not.toHaveProperty("preference");
+    expect(families[0]!.screening).toEqual([
+      {
+        candidateId,
+        usdPerMillion: 2,
+        costsMore: true,
+        passes: SHORTLIST_CASES - failed.size,
+        trials: SHORTLIST_CASES,
+        passedScreen: false,
+        outcome: "screened_out",
+        preference: expect.objectContaining({
+          split: "shortlist",
+          asked: 4,
+          candidate: 1,
+          accepted: 1,
+          unanswered: 2,
+        }),
+      },
+    ]);
+  });
+
+  it("lists a pricier candidate that passed behind a cheaper winner as not sent to the held-out half", async () => {
+    const shortlist = cases.filter(({ split }) => split === "shortlist");
+    const executions = [
+      ...cases.map(({ caseId }) => execution(caseId, { candidate: cheaperId })),
+      ...shortlist.map(({ caseId }) => execution(caseId)),
+    ];
+    const pricierDiffers = execution("s00").executionId;
+    const { families } = await familyOutcomesFromLedger(
+      ledger({
+        executions,
+        assessments: executions.map(({ executionId }) =>
+          gate(executionId, executionId !== pricierDiffers),
+        ),
+        preferences: [preference(pricierDiffers, "candidate")],
+      }),
+      plan(true),
+      replay("pricier", "judge", [
+        { id: candidateId, price: "pricier" },
+        { id: cheaperId, price: "cheaper" },
+      ]),
+      ceilings,
+      policy,
+    );
+    expect(families[0]).not.toHaveProperty("preference");
+    expect(families[0]).not.toHaveProperty("reportOnly");
+    expect(families[0]!.screening).toEqual([
+      {
+        candidateId: cheaperId,
+        usdPerMillion: 0.5,
+        costsMore: false,
+        passes: SHORTLIST_CASES,
+        trials: SHORTLIST_CASES,
+        passedScreen: true,
+        outcome: "winner",
+      },
+      {
+        candidateId,
+        usdPerMillion: 2,
+        costsMore: true,
+        passes: SHORTLIST_CASES - 1,
+        trials: SHORTLIST_CASES,
+        passedScreen: true,
+        outcome: "not_sent_to_holdout",
+        preference: expect.objectContaining({
+          split: "shortlist",
+          asked: 1,
+          candidate: 1,
+          unanswered: 0,
+        }),
+      },
+    ]);
   });
 });

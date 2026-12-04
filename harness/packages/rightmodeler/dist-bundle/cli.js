@@ -49656,11 +49656,11 @@ async function familyOutcomesFromLedger(ledger, plan, replay, ceilings, policy) 
       family,
       (candidateId3) => costsMore(candidateId3) ? readout(candidateId3, "shortlist") : void 0
     );
-    const winner = family.verdict.candidateId;
+    const winner = family.selection.status === "selected" || family.selection.status === "holdout_failed" ? family.selection.confirmedCandidateId : void 0;
     return {
       ...family,
       ...screening === void 0 ? {} : { screening },
-      ...costsMore(winner) ? { preference: readout(winner, "holdout") } : {}
+      ...winner !== void 0 && costsMore(winner) ? { preference: readout(winner, "holdout") } : {}
     };
   });
   return { allVerdicts, families };

@@ -4596,11 +4596,18 @@ export async function familyOutcomesFromLedger(
       (candidateId) =>
         costsMore(candidateId) ? readout(candidateId, "shortlist") : undefined,
     );
-    const winner = family.verdict.candidateId;
+    // Only a candidate that ran on the held-out half has a held-out readout.
+    const winner =
+      family.selection.status === "selected" ||
+      family.selection.status === "holdout_failed"
+        ? family.selection.confirmedCandidateId
+        : undefined;
     return {
       ...family,
       ...(screening === undefined ? {} : { screening }),
-      ...(costsMore(winner) ? { preference: readout(winner, "holdout") } : {}),
+      ...(winner !== undefined && costsMore(winner)
+        ? { preference: readout(winner, "holdout") }
+        : {}),
     };
   });
   return { allVerdicts, families };
