@@ -300,6 +300,60 @@ describe("buildSwapDiff", () => {
     );
   });
 
+  for (const [label, path, lines] of [
+    [
+      "AI SDK calls with no functionId",
+      "src/twins.ts",
+      [
+        'import { generateText } from "ai";',
+        "export async function retry(prompt: string) {",
+        "  try {",
+        '    return await generateText({ model: "acme/large-1", prompt });',
+        "  } catch {",
+        '    return generateText({ model: "acme/large-1", prompt });',
+        "  }",
+        "}",
+        "",
+      ],
+    ],
+    [
+      "calls whose matcher reads no functionId",
+      "src/chat-twins.ts",
+      [
+        "export async function ask(client: any, messages: any[]) {",
+        '  await client.chat.completions.create({ model: "acme/large-1", messages });',
+        '  return client.chat.completions.create({ model: "acme/large-1", messages });',
+        "}",
+        "",
+      ],
+    ],
+  ] as const) {
+    it(`refuses one of two identical same-shape ${label} and edits neither`, async () => {
+      const root = await copyFixture();
+      const source = lines.join("\n");
+      await writeFile(join(root, path), source);
+      const stepRecords = scan(root, createMatcherRegistry(), "project").filter(
+        ({ callSite }) => callSite.path === path,
+      );
+      expect(stepRecords).toHaveLength(1);
+
+      expect(
+        buildSwapDiff({
+          repoDir: root,
+          projectId: "project",
+          swaps: [
+            {
+              stepRecord: stepRecords[0]!,
+              fromModel: "acme/large-1",
+              toModel: "acme/small-1",
+            },
+          ],
+        }),
+      ).toEqual([{ path, reason: "stale_location" }]);
+      expect(await readFile(join(root, path), "utf8")).toBe(source);
+    });
+  }
+
   it("supports a quoted model key", async () => {
     const root = await copyFixture();
     const path = join(root, "src/quoted-key.ts");

@@ -27,6 +27,8 @@ export interface Matcher extends MatcherPlugin {
   readonly noiseTier: NoiseTier;
   readonly filePatterns: readonly string[];
   readonly examples: readonly string[];
+  /** Set when the matcher reads a literal telemetry functionId into `traceKey`. */
+  readonly readsTraceKey?: true;
   match(
     content: string,
     filePath: string,

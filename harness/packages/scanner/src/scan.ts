@@ -190,10 +190,19 @@ function scanContent(
       contentHash,
     }),
   );
+  // Only a matcher that reads a functionId can act on the advice to add one; the
+  // duplicates of every other matcher collapse silently, as before.
+  const advisable = new Set(
+    matchers
+      .filter((matcher) => matcher.readsTraceKey === true)
+      .map((matcher) => matcher.slug),
+  );
   return {
     records,
     skipped,
-    collapsed: collapsed.map((group) => ({ path: normalizedPath, ...group })),
+    collapsed: collapsed
+      .filter(({ kept }) => advisable.has(kept.slug))
+      .map((group) => ({ path: normalizedPath, ...group })),
   };
 }
 

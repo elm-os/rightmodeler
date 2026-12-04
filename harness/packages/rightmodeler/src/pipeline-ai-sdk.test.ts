@@ -571,7 +571,7 @@ describe("AI SDK call-site binding", () => {
       {
         code: "call_sites_collapsed",
         message:
-          "src/retry.mjs lines 5, 7 and 8: 3 AI SDK generateText calls in retry have the same shape and no distinct literal telemetry functionId, so they are scanned as one call site. Give each call its own literal telemetry functionId.",
+          "src/retry.mjs lines 5, 7 and 8: 3 AI SDK generateText calls have the same shape and no distinct literal telemetry functionId, so they are scanned as one call site. Give each call its own literal telemetry functionId.",
       },
     ]);
     const sites = scan(repo, createMatcherRegistry(), "project").filter(

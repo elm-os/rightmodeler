@@ -424,4 +424,54 @@ describe("scan", () => {
       ]),
     ).toEqual([["src/a.ts", 10, [12]]]);
   });
+
+  it("reports a collapsed group only for a matcher that reads a functionId", async () => {
+    const root = await mkdtemp(join(tmpdir(), "rightmodeler-scanner-advise-"));
+    temporaryDirectories.push(root);
+    await mkdir(join(root, "src"));
+    await writeFile(
+      join(root, "src/a.ts"),
+      [
+        'import { generateText } from "ai";',
+        "export async function retry(doc) {",
+        "  try {",
+        "    return await generateText({ model, prompt: doc });",
+        "  } catch {",
+        "    return generateText({ model, prompt: doc });",
+        "  }",
+        "}",
+      ].join("\n"),
+    );
+    await writeFile(
+      join(root, "src/graph.py"),
+      [
+        "def build_graph():",
+        "    builder = StateGraph(AppState)",
+        '    builder.add_node("classify", classify)',
+        '    builder.add_node("lookup", lookup)',
+        '    builder.add_node("answer", answer)',
+        "    return builder.compile()",
+      ].join("\n"),
+    );
+
+    const result = scanRepository(root, createMatcherRegistry(), "p");
+
+    expect(
+      result.records.map(({ callSite }) => [
+        callSite.path,
+        callSite.matcherSlug,
+      ]),
+    ).toEqual([
+      ["src/a.ts", "js-ai-sdk-generate-text"],
+      ["src/graph.py", "py-langgraph-node"],
+    ]);
+    expect(
+      result.collapsed.map(({ path, kept, dropped }) => [
+        path,
+        kept.slug,
+        kept.line,
+        dropped.map(({ line }) => line),
+      ]),
+    ).toEqual([["src/a.ts", "js-ai-sdk-generate-text", 4, [6]]]);
+  });
 });

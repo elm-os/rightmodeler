@@ -34081,18 +34081,21 @@ function aiSdkCallDetails(candidate, callText) {
   };
 }
 function aiSdkCallMatcher(options) {
-  return createCallMatcher({
-    slug: options.slug,
-    description: options.description,
-    noiseTier: "precise",
-    filePatterns: javascriptFiles2,
-    examples: [options.example],
-    pattern: new RegExp(`(?<!\\bfunction\\s{1,20})\\b(?<callee>${options.callee})\\s*\\(`),
-    fileAnchor: aiSdkFileAnchor(options.callee),
-    refine: aiSdkCallDetails,
-    label: options.label,
-    needsStructuredOutput: options.needsStructuredOutput
-  });
+  return {
+    ...createCallMatcher({
+      slug: options.slug,
+      description: options.description,
+      noiseTier: "precise",
+      filePatterns: javascriptFiles2,
+      examples: [options.example],
+      pattern: new RegExp(`(?<!\\bfunction\\s{1,20})\\b(?<callee>${options.callee})\\s*\\(`),
+      fileAnchor: aiSdkFileAnchor(options.callee),
+      refine: aiSdkCallDetails,
+      label: options.label,
+      needsStructuredOutput: options.needsStructuredOutput
+    }),
+    readsTraceKey: true
+  };
 }
 var callMatchers2 = [
   aiSdkCallMatcher({
@@ -34577,10 +34580,11 @@ function scanContent(normalizedPath, content, matchers, projectId3) {
     status: "pending",
     contentHash
   }));
+  const advisable = new Set(matchers.filter((matcher) => matcher.readsTraceKey === true).map((matcher) => matcher.slug));
   return {
     records,
     skipped,
-    collapsed: collapsed.map((group) => ({ path: normalizedPath, ...group }))
+    collapsed: collapsed.filter(({ kept }) => advisable.has(kept.slug)).map((group) => ({ path: normalizedPath, ...group }))
   };
 }
 function scanRepository(rootDir, registry2, projectId3) {
@@ -40242,11 +40246,16 @@ function freshCandidate(content, path, stepRecord, projectId3) {
   );
   if (matcher === void 0) return null;
   const normalizedContent = content.replaceAll("\r\n", "\n");
-  const candidates = identifyCandidates(
+  const { identified, collapsed } = identifyCandidates(
     matcher.match(normalizedContent, path),
     { projectId: projectId3, normalizedPath: path }
-  ).identified.filter(({ stepId }) => stepId === stepRecord.stepId);
-  return candidates.length === 1 ? candidates[0].candidate : null;
+  );
+  const candidates = identified.filter(
+    ({ stepId }) => stepId === stepRecord.stepId
+  );
+  if (candidates.length !== 1) return null;
+  const candidate = candidates[0].candidate;
+  return collapsed.some(({ kept }) => kept === candidate) ? null : candidate;
 }
 function buildSwapDiff({
   repoDir,
@@ -48008,7 +48017,7 @@ async function executeScan(context2, inputDigestValue) {
     const listed = `${lines.slice(0, -1).join(", ")} and ${lines.at(-1)}`;
     context2.reporter.warning(
       "call_sites_collapsed",
-      `${path} lines ${listed}: ${lines.length} ${kept.label} calls in ${kept.enclosingSymbolPath} have the same shape and no distinct literal telemetry functionId, so they are scanned as one call site. Give each call its own literal telemetry functionId.`
+      `${path} lines ${listed}: ${lines.length} ${kept.label} calls have the same shape and no distinct literal telemetry functionId, so they are scanned as one call site. Give each call its own literal telemetry functionId.`
     );
   }
   const coverage = evaluateCoverage({

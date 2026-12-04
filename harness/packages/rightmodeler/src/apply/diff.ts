@@ -421,11 +421,18 @@ function freshCandidate(
   );
   if (matcher === undefined) return null;
   const normalizedContent = content.replaceAll("\r\n", "\n");
-  const candidates = identifyCandidates(
+  const { identified, collapsed } = identifyCandidates(
     matcher.match(normalizedContent, path),
     { projectId, normalizedPath: path },
-  ).identified.filter(({ stepId }) => stepId === stepRecord.stepId);
-  return candidates.length === 1 ? candidates[0]!.candidate : null;
+  );
+  const candidates = identified.filter(
+    ({ stepId }) => stepId === stepRecord.stepId,
+  );
+  if (candidates.length !== 1) return null;
+  const candidate = candidates[0]!.candidate;
+  // A call site that stands for several identical calls cannot take the swap on one
+  // of them without leaving the others on the old model.
+  return collapsed.some(({ kept }) => kept === candidate) ? null : candidate;
 }
 
 export function buildSwapDiff({

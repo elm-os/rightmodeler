@@ -2834,7 +2834,7 @@ async function executeScan(
     const listed = `${lines.slice(0, -1).join(", ")} and ${lines.at(-1)}`;
     context.reporter.warning(
       "call_sites_collapsed",
-      `${path} lines ${listed}: ${lines.length} ${kept.label} calls in ${kept.enclosingSymbolPath} have the same shape and no distinct literal telemetry functionId, so they are scanned as one call site. Give each call its own literal telemetry functionId.`,
+      `${path} lines ${listed}: ${lines.length} ${kept.label} calls have the same shape and no distinct literal telemetry functionId, so they are scanned as one call site. Give each call its own literal telemetry functionId.`,
     );
   }
   const coverage = evaluateCoverage({
