@@ -154,7 +154,7 @@ const claudeMissing: PlanLoginStatus = {
 const priceList = "https://prices.example/v1/models";
 const q1 = (statuses: readonly PlanLoginStatus[], fallback: 1 | 2): string =>
   [
-    "How should rightmodeler call models? Replay sends your recorded calls to cheaper models, and a judge model from another vendor grades each answer.",
+    "How should rightmodeler call models? Replay sends your recorded calls to cheaper models, or to models you name, and a judge model from another vendor grades each answer.",
     ...statuses.map(({ line }) => `  ${line}`),
     "1. My plans, through the CLIs signed in on this machine",
     "2. An API key for a model provider or gateway",

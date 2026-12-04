@@ -298,6 +298,7 @@ describe("unknown recorded prices", () => {
   const plan: Plan = {
     top: 1,
     includeFreeModels: false,
+    includeNewer: false,
     allowModels: [],
     denyModels: [],
     releasedSince: null,

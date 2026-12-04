@@ -479,7 +479,7 @@ describe("detached replay provider identity", () => {
   );
 
   it(
-    "keys a detached replay to its release window and named candidates, not to the day it is claimed",
+    "keys a detached replay to its release window, named candidates and newer models, not to the day it is claimed",
     { timeout: 30_000 },
     async () => {
       const root = await mkdtemp(
@@ -514,9 +514,22 @@ describe("detached replay provider identity", () => {
         const since = await claim({ releasedSince: "2026-01-01" });
         const until = await claim({ releasedUntil: "2026-09-30" });
         const named = await claim({ namedCandidates: ["acme/small-1"] });
+        const newer = await claim({ includeNewer: true });
         expect(
-          new Set([bare.runId, since.runId, until.runId, named.runId]).size,
-        ).toBe(4);
+          new Set([
+            bare.runId,
+            since.runId,
+            until.runId,
+            named.runId,
+            newer.runId,
+          ]).size,
+        ).toBe(5);
+        await expect(
+          claim({
+            includeNewer: false,
+            now: new Date("2026-10-15T00:30:00.000Z"),
+          }),
+        ).resolves.toMatchObject({ runId: bare.runId, deduplicated: true });
         await expect(
           claim({ now: new Date("2026-11-14T00:30:00.000Z") }),
         ).resolves.toMatchObject({ runId: bare.runId, deduplicated: true });

@@ -376,6 +376,7 @@ const familyPlanSchema = z.strictObject({
 const replayPlanSchema = z.strictObject({
   top: z.number().int().positive(),
   includeFreeModels: z.boolean(),
+  includeNewer: z.boolean().default(false),
   allowModels: z.array(z.string().min(1)).default([]),
   denyModels: z.array(z.string().min(1)).default([]),
   releasedSince: z.iso.date().nullable().default(null),
@@ -702,6 +703,7 @@ interface PipelineContext {
   maxCostUsd?: number;
   maxConcurrency?: number;
   includeFreeModels: boolean;
+  includeNewer: boolean;
   releasedSince?: string;
   releasedUntil?: string;
   namedCandidates: readonly string[];
@@ -736,6 +738,7 @@ export interface PipelineOptions {
   maxCostUsd?: number;
   maxConcurrency?: number;
   includeFreeModels?: boolean;
+  includeNewer?: boolean;
   releasedSince?: string;
   releasedUntil?: string;
   namedCandidates?: readonly string[];
@@ -1201,6 +1204,7 @@ export async function estimateReplay(options: PipelineOptions): Promise<
     window,
     selection.emptiedByWindow,
   );
+  reportNewerAndPricierCandidates(context, plan, known, candidates);
   const referenceFamilyByStepId = referenceFamiliesByStep(
     plan,
     candidates,
@@ -1297,6 +1301,7 @@ export async function claimDetachedReplay(
       apiKeyEnv: context.apiKeyEnv,
       maxCostUsd: context.maxCostUsd ?? null,
       includeFreeModels: context.includeFreeModels,
+      ...(context.includeNewer ? { includeNewer: true } : {}),
       ...(context.releasedSince === undefined
         ? {}
         : { releasedSince: context.releasedSince }),
@@ -2076,7 +2081,7 @@ async function prepareApply(context: PipelineContext): Promise<{
       blastRadius: radius,
       caps: [
         { name: "top-N shortlist", value: plan.top },
-        ...candidateSelectionCaps(replay),
+        ...candidateSelectionCaps(plan, replay),
         {
           name: "replay sample size",
           value: plan.sampleSizes[family.familyId] ?? 0,
@@ -2111,6 +2116,7 @@ async function prepareApply(context: PipelineContext): Promise<{
 }
 
 function candidateSelectionCaps(
+  plan: z.infer<typeof replayPlanSchema>,
   replay: z.infer<typeof replayOutputSchema>,
 ): Array<{ name: string; value: string }> {
   const window = replay.releaseWindow;
@@ -2131,6 +2137,9 @@ function candidateSelectionCaps(
             value: replay.namedCandidates.join(", "),
           },
         ]),
+    ...(plan.includeNewer
+      ? [{ name: "newer models at any price", value: "included" }]
+      : []),
   ];
 }
 
@@ -2182,6 +2191,7 @@ function createContext(options: PipelineOptions): PipelineContext {
     maxCostUsd: options.maxCostUsd,
     maxConcurrency: options.maxConcurrency,
     includeFreeModels: options.includeFreeModels ?? false,
+    includeNewer: options.includeNewer ?? false,
     releasedSince: options.releasedSince,
     releasedUntil: options.releasedUntil,
     namedCandidates: [...new Set(options.namedCandidates ?? [])].sort(
@@ -2492,6 +2502,7 @@ async function inputDigest(
   if (stage === "shortlist") {
     extra.policy = jsonValue({ ...context.release.effective });
     extra.includeFreeModels = context.includeFreeModels;
+    if (context.includeNewer) extra.includeNewer = true;
     if (context.releasedSince !== undefined) {
       extra.releasedSince = context.releasedSince;
     }
@@ -3519,6 +3530,7 @@ async function executeShortlist(
   await putImmutableJson(context.store, key, {
     top: context.release.effective.shortlistTop,
     includeFreeModels: context.includeFreeModels,
+    ...(context.includeNewer ? { includeNewer: true } : {}),
     allowModels: [...context.release.effective.allowModels],
     denyModels: [...context.release.effective.denyModels],
     ...(await plannedReleaseWindow(context)),
@@ -3692,7 +3704,8 @@ function candidateReleaseWindow(
   if (dates === undefined || dates >= 2) return window;
   if (
     context.releasedSince === undefined &&
-    context.releasedUntil === undefined
+    context.releasedUntil === undefined &&
+    !plan.includeNewer
   ) {
     context.reporter.warning(
       "release_window_skipped",
@@ -3704,9 +3717,9 @@ function candidateReleaseWindow(
     exitCode: 2,
     code: "release_dates_unavailable",
     message:
-      "The provider catalog gives its priced models fewer than two distinct release dates, so --released-since and --released-until cannot be applied.",
+      "The provider catalog gives its priced models fewer than two distinct release dates, so --released-since, --released-until and --include-newer cannot be applied.",
     remedy:
-      "Pass --catalog-reference <url> with a model list that publishes release dates (for example https://ai-gateway.vercel.sh/v1/models), name the models to try with --candidate <id>, or remove --released-since and --released-until.",
+      "Pass --catalog-reference <url> with a model list that publishes release dates (for example https://ai-gateway.vercel.sh/v1/models), name the models to try with --candidate <id>, or remove those options.",
   });
 }
 
@@ -3778,6 +3791,7 @@ function replayCandidates(
     {
       top: plan.top,
       includeFreeModels: plan.includeFreeModels,
+      includeNewer: plan.includeNewer,
       ...(callable === undefined && allow.length === 0 ? {} : { allow }),
       deny: plan.denyModels,
       named: resolveNamedCandidates(plan, models),
@@ -3965,7 +3979,9 @@ function reportCandidateSelection(
     ) {
       context.reporter.warning(
         "shortlist_no_recent_candidates",
-        `Family ${family}: no model cheaper than the current model was released ${windowText} (${droppedByWindow} cheaper ${droppedByWindow === 1 ? "model" : "models"} left out); pass an earlier --released-since, or name models with --candidate.`,
+        plan.includeNewer
+          ? `Family ${family}: no model cheaper than the current model, or released after it, was released ${windowText} (${droppedByWindow} ${droppedByWindow === 1 ? "model" : "models"} left out); pass an earlier --released-since, or name models with --candidate.`
+          : `Family ${family}: no model cheaper than the current model was released ${windowText} (${droppedByWindow} cheaper ${droppedByWindow === 1 ? "model" : "models"} left out); pass an earlier --released-since, or name models with --candidate.`,
       );
     }
     const reasons = new Map<string, string>();
@@ -3989,7 +4005,9 @@ function reportCandidateSelection(
     throw new ProtocolError({
       exitCode: 2,
       code: "no_recent_candidates",
-      message: `No model cheaper than a recorded model was released ${windowText}, so there is nothing to replay.`,
+      message: plan.includeNewer
+        ? `No model cheaper than a recorded model, or released after it, was released ${windowText}, so there is nothing to replay.`
+        : `No model cheaper than a recorded model was released ${windowText}, so there is nothing to replay.`,
       remedy:
         "Pass an earlier --released-since (a date such as 2026-01-01, or a number of days such as 365d), name the models to try with --candidate <id>, or, if the catalog's release dates are placeholders, pass --catalog-reference <url> with a model list that publishes real ones.",
     });
@@ -4005,8 +4023,70 @@ function reportCandidateSelection(
         .map(([modelId, reason]) => `${modelId}: ${reason}`)
         .join("; ")}.`,
       remedy:
-        "Name models that cost less than the recorded models and support what each call site needs, or remove --candidate to use the automatic shortlist.",
+        "Name models that support what each call site needs, or remove --candidate to use the automatic shortlist.",
     });
+  }
+}
+
+// Said before any spend: a family where --include-newer can add nothing, and
+// each candidate that costs more, which is replayed but never opened as a
+// pull request.
+function reportNewerAndPricierCandidates(
+  context: PipelineContext,
+  plan: z.infer<typeof replayPlanSchema>,
+  known: readonly ModelCatalogEntry[],
+  candidates: readonly StepShortlist[],
+): void {
+  const recorded = (stepId: string) => {
+    const step = plan.steps.find((candidate) => candidate.stepId === stepId)!;
+    const resolution = resolveCurrentModel(known, step.currentModel);
+    return {
+      family: step.family,
+      model:
+        resolution.kind === "exact" || resolution.kind === "resolved"
+          ? resolution.model
+          : undefined,
+    };
+  };
+  if (plan.includeNewer) {
+    const warned = new Set<string>();
+    for (const { stepId } of candidates.filter(
+      ({ abstention }) => abstention === undefined,
+    )) {
+      const { family, model } = recorded(stepId);
+      if (model === undefined || typeof model.releasedAt === "number") continue;
+      const key = JSON.stringify([family, model.id]);
+      if (warned.has(key)) continue;
+      warned.add(key);
+      context.reporter.warning(
+        "newer_release_date_unknown",
+        `Family ${family}: the catalog gives the recorded model ${model.id} no release date, so --include-newer adds no models here; name models with --candidate.`,
+      );
+    }
+  }
+  const priced = withCurrentPricing(plan, known, candidates);
+  for (const [familyId, candidateIds] of [
+    ...pricierCandidatesByFamily(plan, priced),
+  ].sort(([left], [right]) => compareText(left, right))) {
+    for (const candidateId of [...candidateIds].sort(compareText)) {
+      const { candidateUsdPerMillion, recordedUsdPerMillion } = reportOnlyFor(
+        familyListPricing(plan, priced, familyId, candidateId),
+      )!;
+      // The recorded model whose price the candidate is compared with.
+      const recordedModel = candidates
+        .map(({ stepId }) => recorded(stepId))
+        .find(
+          ({ family, model }) =>
+            family === familyId &&
+            model !== undefined &&
+            blendedPrice(model) !== null &&
+            usdPerMillion(blendedPrice(model)!) === recordedUsdPerMillion,
+        )!.model!;
+      context.reporter.warning(
+        "report_only_candidate",
+        `Family ${familyId}: ${candidateId} costs more than the recorded model ${recordedModel.id} (${candidateUsdPerMillion} vs ${recordedUsdPerMillion} USD per million tokens); it is replayed, judged and reported, and rightmodeler will not open a pull request for it.`,
+      );
+    }
   }
 }
 
@@ -4180,6 +4260,7 @@ async function executeReplay(
     window,
     selection.emptiedByWindow,
   );
+  reportNewerAndPricierCandidates(context, plan, known, candidates);
   const referenceFamilyByStepId = referenceFamiliesByStep(
     plan,
     candidates,
@@ -4580,8 +4661,8 @@ export async function familyOutcomesFromLedger(
 
 // One row per candidate of the family from its shortlist-half verdict. A
 // family that stopped before selection carries a placeholder verdict with no
-// cases and gets no rows. Rows are written only when candidates were named,
-// so a default run's outcomes stay as they were.
+// cases and gets no rows. Rows are written only when candidates were named
+// or --include-newer was passed, so a default run's outcomes stay as they were.
 function screeningRows(
   plan: z.infer<typeof replayPlanSchema>,
   candidates: z.infer<typeof replayOutputSchema>["candidates"],
@@ -4590,7 +4671,7 @@ function screeningRows(
   preference: (candidateId: string) => PreferenceReadout | undefined,
 ): FamilyOutcome["screening"] {
   if (
-    plan.namedCandidates.length === 0 ||
+    (plan.namedCandidates.length === 0 && !plan.includeNewer) ||
     family.verdict.caseIds.length === 0
   ) {
     return undefined;
@@ -7240,7 +7321,7 @@ async function buildReport(
     stratumWeights: { basis: "corpus_only", weights: corpus.strata },
     caps: [
       { name: "top-N shortlist", value: plan.top },
-      ...candidateSelectionCaps(replay),
+      ...candidateSelectionCaps(plan, replay),
       { name: "audit sample size", value: worksheet.cases.length },
       ...Object.entries(plan.sampleSizes).map(([family, value]) => ({
         name: "replay sample size",

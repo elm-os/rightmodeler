@@ -45107,7 +45107,7 @@ async function askRoute(options, statuses) {
   const way = await menu(
     options,
     [
-      "How should rightmodeler call models? Replay sends your recorded calls to cheaper models, and a judge model from another vendor grades each answer.",
+      "How should rightmodeler call models? Replay sends your recorded calls to cheaper models, or to models you name, and a judge model from another vendor grades each answer.",
       ...statuses.map(({ line }) => `  ${line}`)
     ],
     [
@@ -46639,6 +46639,7 @@ var familyPlanSchema = external_exports.strictObject({
 var replayPlanSchema = external_exports.strictObject({
   top: external_exports.number().int().positive(),
   includeFreeModels: external_exports.boolean(),
+  includeNewer: external_exports.boolean().default(false),
   allowModels: external_exports.array(external_exports.string().min(1)).default([]),
   denyModels: external_exports.array(external_exports.string().min(1)).default([]),
   releasedSince: external_exports.iso.date().nullable().default(null),
@@ -47140,6 +47141,7 @@ async function estimateReplay(options) {
     window,
     selection.emptiedByWindow
   );
+  reportNewerAndPricierCandidates(context2, plan, known, candidates);
   const referenceFamilyByStepId = referenceFamiliesByStep(
     plan,
     candidates,
@@ -47223,6 +47225,7 @@ async function claimDetachedReplay(options) {
       apiKeyEnv: context2.apiKeyEnv,
       maxCostUsd: context2.maxCostUsd ?? null,
       includeFreeModels: context2.includeFreeModels,
+      ...context2.includeNewer ? { includeNewer: true } : {},
       ...context2.releasedSince === void 0 ? {} : { releasedSince: context2.releasedSince },
       ...context2.releasedUntil === void 0 ? {} : { releasedUntil: context2.releasedUntil },
       ...context2.namedCandidates.length === 0 ? {} : { namedCandidates: [...context2.namedCandidates] },
@@ -47805,7 +47808,7 @@ async function prepareApply(context2) {
       blastRadius: radius,
       caps: [
         { name: "top-N shortlist", value: plan.top },
-        ...candidateSelectionCaps(replay),
+        ...candidateSelectionCaps(plan, replay),
         {
           name: "replay sample size",
           value: plan.sampleSizes[family.familyId] ?? 0
@@ -47836,7 +47839,7 @@ async function prepareApply(context2) {
     conventions: await captureConventions({ repoDir: context2.repo })
   };
 }
-function candidateSelectionCaps(replay) {
+function candidateSelectionCaps(plan, replay) {
   const window = replay.releaseWindow;
   return [
     ...window === void 0 ? [] : [
@@ -47848,7 +47851,8 @@ function candidateSelectionCaps(replay) {
         name: "named candidates",
         value: replay.namedCandidates.join(", ")
       }
-    ]
+    ],
+    ...plan.includeNewer ? [{ name: "newer models at any price", value: "included" }] : []
   ];
 }
 function applyCascadeStatus(status) {
@@ -47876,6 +47880,7 @@ function createContext(options) {
     maxCostUsd: options.maxCostUsd,
     maxConcurrency: options.maxConcurrency,
     includeFreeModels: options.includeFreeModels ?? false,
+    includeNewer: options.includeNewer ?? false,
     releasedSince: options.releasedSince,
     releasedUntil: options.releasedUntil,
     namedCandidates: [...new Set(options.namedCandidates ?? [])].sort(
@@ -48104,6 +48109,7 @@ async function inputDigest(stage, context2, state) {
   if (stage === "shortlist") {
     extra.policy = jsonValue2({ ...context2.release.effective });
     extra.includeFreeModels = context2.includeFreeModels;
+    if (context2.includeNewer) extra.includeNewer = true;
     if (context2.releasedSince !== void 0) {
       extra.releasedSince = context2.releasedSince;
     }
@@ -48905,6 +48911,7 @@ async function executeShortlist(context2, inputDigestValue) {
   await putImmutableJson(context2.store, key, {
     top: context2.release.effective.shortlistTop,
     includeFreeModels: context2.includeFreeModels,
+    ...context2.includeNewer ? { includeNewer: true } : {},
     allowModels: [...context2.release.effective.allowModels],
     denyModels: [...context2.release.effective.denyModels],
     ...await plannedReleaseWindow(context2),
@@ -49018,7 +49025,7 @@ function candidateReleaseWindow(context2, plan, catalog) {
   const window = { since: plan.releasedSince, until: plan.releasedUntil };
   const dates = releaseDateCount(catalog);
   if (dates === void 0 || dates >= 2) return window;
-  if (context2.releasedSince === void 0 && context2.releasedUntil === void 0) {
+  if (context2.releasedSince === void 0 && context2.releasedUntil === void 0 && !plan.includeNewer) {
     context2.reporter.warning(
       "release_window_skipped",
       `The provider catalog gives its priced models fewer than two distinct release dates, so the default release window (models released on or after ${window.since}) was not applied and candidates are ranked by price. Pass --catalog-reference with a model list that publishes release dates to apply it.`
@@ -49028,8 +49035,8 @@ function candidateReleaseWindow(context2, plan, catalog) {
   throw new ProtocolError({
     exitCode: 2,
     code: "release_dates_unavailable",
-    message: "The provider catalog gives its priced models fewer than two distinct release dates, so --released-since and --released-until cannot be applied.",
-    remedy: "Pass --catalog-reference <url> with a model list that publishes release dates (for example https://ai-gateway.vercel.sh/v1/models), name the models to try with --candidate <id>, or remove --released-since and --released-until."
+    message: "The provider catalog gives its priced models fewer than two distinct release dates, so --released-since, --released-until and --include-newer cannot be applied.",
+    remedy: "Pass --catalog-reference <url> with a model list that publishes release dates (for example https://ai-gateway.vercel.sh/v1/models), name the models to try with --candidate <id>, or remove those options."
   });
 }
 function resolveNamedCandidates(plan, catalog) {
@@ -49079,6 +49086,7 @@ function replayCandidates(plan, catalog, callable, window) {
     {
       top: plan.top,
       includeFreeModels: plan.includeFreeModels,
+      includeNewer: plan.includeNewer,
       ...callable === void 0 && allow.length === 0 ? {} : { allow },
       deny: plan.denyModels,
       named: resolveNamedCandidates(plan, models),
@@ -49205,7 +49213,7 @@ function reportCandidateSelection(context2, plan, candidates, window, emptiedByW
     if (familySteps.every((step) => step.candidates.length === 0) && droppedByWindow > 0) {
       context2.reporter.warning(
         "shortlist_no_recent_candidates",
-        `Family ${family}: no model cheaper than the current model was released ${windowText} (${droppedByWindow} cheaper ${droppedByWindow === 1 ? "model" : "models"} left out); pass an earlier --released-since, or name models with --candidate.`
+        plan.includeNewer ? `Family ${family}: no model cheaper than the current model, or released after it, was released ${windowText} (${droppedByWindow} ${droppedByWindow === 1 ? "model" : "models"} left out); pass an earlier --released-since, or name models with --candidate.` : `Family ${family}: no model cheaper than the current model was released ${windowText} (${droppedByWindow} cheaper ${droppedByWindow === 1 ? "model" : "models"} left out); pass an earlier --released-since, or name models with --candidate.`
       );
     }
     const reasons = /* @__PURE__ */ new Map();
@@ -49229,7 +49237,7 @@ function reportCandidateSelection(context2, plan, candidates, window, emptiedByW
     throw new ProtocolError({
       exitCode: 2,
       code: "no_recent_candidates",
-      message: `No model cheaper than a recorded model was released ${windowText}, so there is nothing to replay.`,
+      message: plan.includeNewer ? `No model cheaper than a recorded model, or released after it, was released ${windowText}, so there is nothing to replay.` : `No model cheaper than a recorded model was released ${windowText}, so there is nothing to replay.`,
       remedy: "Pass an earlier --released-since (a date such as 2026-01-01, or a number of days such as 365d), name the models to try with --candidate <id>, or, if the catalog's release dates are placeholders, pass --catalog-reference <url> with a model list that publishes real ones."
     });
   }
@@ -49240,8 +49248,51 @@ function reportCandidateSelection(context2, plan, candidates, window, emptiedByW
       message: `None of the models named with --candidate can be tried at any call site: ${[
         ...leftOut
       ].sort(([left], [right]) => compareText(left, right)).map(([modelId, reason]) => `${modelId}: ${reason}`).join("; ")}.`,
-      remedy: "Name models that cost less than the recorded models and support what each call site needs, or remove --candidate to use the automatic shortlist."
+      remedy: "Name models that support what each call site needs, or remove --candidate to use the automatic shortlist."
     });
+  }
+}
+function reportNewerAndPricierCandidates(context2, plan, known, candidates) {
+  const recorded = (stepId) => {
+    const step = plan.steps.find((candidate) => candidate.stepId === stepId);
+    const resolution = resolveCurrentModel(known, step.currentModel);
+    return {
+      family: step.family,
+      model: resolution.kind === "exact" || resolution.kind === "resolved" ? resolution.model : void 0
+    };
+  };
+  if (plan.includeNewer) {
+    const warned = /* @__PURE__ */ new Set();
+    for (const { stepId } of candidates.filter(
+      ({ abstention: abstention2 }) => abstention2 === void 0
+    )) {
+      const { family, model } = recorded(stepId);
+      if (model === void 0 || typeof model.releasedAt === "number") continue;
+      const key = JSON.stringify([family, model.id]);
+      if (warned.has(key)) continue;
+      warned.add(key);
+      context2.reporter.warning(
+        "newer_release_date_unknown",
+        `Family ${family}: the catalog gives the recorded model ${model.id} no release date, so --include-newer adds no models here; name models with --candidate.`
+      );
+    }
+  }
+  const priced = withCurrentPricing(plan, known, candidates);
+  for (const [familyId, candidateIds] of [
+    ...pricierCandidatesByFamily(plan, priced)
+  ].sort(([left], [right]) => compareText(left, right))) {
+    for (const candidateId3 of [...candidateIds].sort(compareText)) {
+      const { candidateUsdPerMillion, recordedUsdPerMillion } = reportOnlyFor(
+        familyListPricing(plan, priced, familyId, candidateId3)
+      );
+      const recordedModel = candidates.map(({ stepId }) => recorded(stepId)).find(
+        ({ family, model }) => family === familyId && model !== void 0 && blendedPrice(model) !== null && usdPerMillion(blendedPrice(model)) === recordedUsdPerMillion
+      ).model;
+      context2.reporter.warning(
+        "report_only_candidate",
+        `Family ${familyId}: ${candidateId3} costs more than the recorded model ${recordedModel.id} (${candidateUsdPerMillion} vs ${recordedUsdPerMillion} USD per million tokens); it is replayed, judged and reported, and rightmodeler will not open a pull request for it.`
+      );
+    }
   }
 }
 var noNeutralJudgeRemedy = "List or price a model from a third vendor (a multi-vendor gateway, --catalog-reference or --pricing-file), run the judge through another vendor's CLI you are signed in to with --judge-route, or grade with your own evaluator (--evaluator).";
@@ -49366,6 +49417,7 @@ async function executeReplay(context2, inputDigestValue, runId) {
     window,
     selection.emptiedByWindow
   );
+  reportNewerAndPricierCandidates(context2, plan, known, candidates);
   const referenceFamilyByStepId = referenceFamiliesByStep(
     plan,
     candidates,
@@ -49679,7 +49731,7 @@ async function familyOutcomesFromLedger(ledger, plan, replay, ceilings, policy) 
   return { allVerdicts, families };
 }
 function screeningRows(plan, candidates, allVerdicts, family, preference) {
-  if (plan.namedCandidates.length === 0 || family.verdict.caseIds.length === 0) {
+  if (plan.namedCandidates.length === 0 && !plan.includeNewer || family.verdict.caseIds.length === 0) {
     return void 0;
   }
   const passed = new Set(family.selection.shortlistedCandidateIds);
@@ -51537,7 +51589,7 @@ async function buildReport(context2, ledger) {
     stratumWeights: { basis: "corpus_only", weights: corpus.strata },
     caps: [
       { name: "top-N shortlist", value: plan.top },
-      ...candidateSelectionCaps(replay),
+      ...candidateSelectionCaps(plan, replay),
       { name: "audit sample size", value: worksheet.cases.length },
       ...Object.entries(plan.sampleSizes).map(([family, value]) => ({
         name: "replay sample size",
@@ -53348,6 +53400,9 @@ function addPipelineOptions(command, provider, pathArg) {
     "--include-free",
     "include zero-priced models in candidate shortlists"
   ).option(
+    "--include-newer",
+    "also shortlist models released after the recorded model, at any price; one that costs more is report only and never opened as a pull request"
+  ).option(
     "--released-since <date-or-days>",
     "shortlist only models released on or after this UTC date (YYYY-MM-DD) or this many days before the shortlist is planned (180d); 90d when omitted"
   ).option(
@@ -53355,7 +53410,7 @@ function addPipelineOptions(command, provider, pathArg) {
     "shortlist only models released on or before this UTC date (YYYY-MM-DD); alone, it ends a 90-day window"
   ).option(
     "--candidate <id>",
-    "replay this catalog model instead of the automatic shortlist, in each family where it is cheaper than the recorded models and fits every call site (repeatable)",
+    "replay this catalog model instead of the automatic shortlist, at any price or release date, in each family where it fits every call site; one that costs more than the recorded model is report only (repeatable)",
     collectOption
   ).option(
     "--modeb-config <path>",
@@ -53478,14 +53533,19 @@ function pipelineOptions(global, local, reporter) {
     throw invalidOption("--candidate needs a model id");
   }
   const releaseWindowFlags = local.releasedSince !== void 0 || local.releasedUntil !== void 0;
-  if (local.approvedRun !== void 0 && (releaseWindowFlags || local.candidate !== void 0)) {
+  if (local.approvedRun !== void 0 && (releaseWindowFlags || local.candidate !== void 0 || local.includeNewer === true)) {
     throw invalidOption(
-      "--approved-run replays the approved model only; remove --candidate, --released-since and --released-until"
+      "--approved-run replays the approved model only; remove --candidate, --include-newer, --released-since and --released-until"
     );
   }
   if (local.candidate !== void 0 && releaseWindowFlags) {
     throw invalidOption(
       "--candidate tries the models it names whatever their release date; remove --released-since and --released-until, or remove --candidate"
+    );
+  }
+  if (local.candidate !== void 0 && local.includeNewer === true) {
+    throw invalidOption(
+      "--candidate tries the models it names at any price and release date; remove --include-newer, or remove --candidate"
     );
   }
   const maxCostUsd = local.maxCostUsd === void 0 ? void 0 : Number(local.maxCostUsd);
@@ -53590,6 +53650,7 @@ function pipelineOptions(global, local, reporter) {
     catalogReference: local.catalogReference,
     policyFilePath: local.policy,
     includeFreeModels: local.includeFree,
+    includeNewer: local.includeNewer,
     releasedSince: local.releasedSince,
     releasedUntil: local.releasedUntil,
     namedCandidates: local.candidate,
@@ -53904,6 +53965,7 @@ var PIPELINE_ARG_OPTIONS = [
   { flag: "--catalog-reference", key: "catalogReference", kind: "reference" },
   { flag: "--policy", key: "policy", kind: "path" },
   { flag: "--include-free", key: "includeFree", kind: "flag" },
+  { flag: "--include-newer", key: "includeNewer", kind: "flag" },
   { flag: "--released-since", key: "releasedSince", kind: "value" },
   { flag: "--released-until", key: "releasedUntil", kind: "value" },
   { flag: "--candidate", key: "candidate", kind: "repeated" },

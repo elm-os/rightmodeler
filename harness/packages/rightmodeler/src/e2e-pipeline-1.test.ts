@@ -1008,6 +1008,12 @@ describe("built CLI pipeline", () => {
           message:
             "Family summarize: --candidate acme/large-1 was left out: it is the current model.",
         },
+        {
+          event: "warning",
+          code: "report_only_candidate",
+          message:
+            "Family summarize: acme/max-1 costs more than the recorded model acme/large-1 (3 vs 1.5 USD per million tokens); it is replayed, judged and reported, and rightmodeler will not open a pull request for it.",
+        },
       ]);
 
       const ineligible = await runCli(
@@ -1020,7 +1026,7 @@ describe("built CLI pipeline", () => {
         message:
           "None of the models named with --candidate can be tried at any call site: acme/large-1: it is the current model.",
         remedy:
-          "Name models that cost less than the recorded models and support what each call site needs, or remove --candidate to use the automatic shortlist.",
+          "Name models that support what each call site needs, or remove --candidate to use the automatic shortlist.",
       });
 
       const unknown = await runCli(
@@ -1166,10 +1172,16 @@ describe("built CLI pipeline", () => {
       expect(lastStderrEvent(ranged)).toEqual({
         code: "release_dates_unavailable",
         message:
-          "The provider catalog gives its priced models fewer than two distinct release dates, so --released-since and --released-until cannot be applied.",
+          "The provider catalog gives its priced models fewer than two distinct release dates, so --released-since, --released-until and --include-newer cannot be applied.",
         remedy:
-          "Pass --catalog-reference <url> with a model list that publishes release dates (for example https://ai-gateway.vercel.sh/v1/models), name the models to try with --candidate <id>, or remove --released-since and --released-until.",
+          "Pass --catalog-reference <url> with a model list that publishes release dates (for example https://ai-gateway.vercel.sh/v1/models), name the models to try with --candidate <id>, or remove those options.",
       });
+      const newer = await runCli(
+        ["estimate", ...options, "--include-newer"],
+        env,
+      );
+      expect(newer.code, newer.stderr).toBe(2);
+      expect(lastStderrEvent(newer)).toEqual(lastStderrEvent(ranged));
       expect(stub.getHitCount()).toBe(0);
     } finally {
       await stub.close();

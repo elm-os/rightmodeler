@@ -112,6 +112,11 @@ const cases = [
     expected: ["shortlist"],
   },
   {
+    name: "newer models are included",
+    mutation: "include-newer",
+    expected: ["shortlist"],
+  },
+  {
     name: "the run repeats on a later day",
     mutation: "later-day",
     expected: [],
@@ -305,6 +310,9 @@ describe("pipeline staleness", { timeout: 120_000 }, () => {
     }
     if (mutation === "named-candidates") {
       overrides = { namedCandidates: ["acme/small-1"] };
+    }
+    if (mutation === "include-newer") {
+      overrides = { includeNewer: true };
     }
     if (mutation === "later-day") {
       overrides = { now: new Date("2099-01-01T00:00:00.000Z") };

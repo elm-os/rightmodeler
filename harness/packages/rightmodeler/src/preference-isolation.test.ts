@@ -50,6 +50,7 @@ function plan(named: boolean): Plan {
   return {
     top: 1,
     includeFreeModels: false,
+    includeNewer: false,
     allowModels: [],
     denyModels: [],
     releasedSince: null,
@@ -522,7 +523,7 @@ describe("judge preference readout", () => {
     ]);
   });
 
-  it("writes screening rows with the shortlist-half readout only when candidates were named", async () => {
+  it("writes screening rows with the shortlist-half readout only when candidates were named or newer models included", async () => {
     const named = await familyOutcomesFromLedger(
       differingLedger(["candidate"]),
       plan(true),
@@ -562,6 +563,14 @@ describe("judge preference readout", () => {
       policy,
     );
     expect(automatic.families[0]).not.toHaveProperty("screening");
+    const newer = await familyOutcomesFromLedger(
+      differingLedger(["candidate"]),
+      { ...plan(false), includeNewer: true },
+      replay("pricier"),
+      ceilings,
+      policy,
+    );
+    expect(newer.families[0]!.screening).toEqual(named.families[0]!.screening);
   });
 
   it("reads a screened-out candidate on the shortlist half and gives the family no held-out readout", async () => {
