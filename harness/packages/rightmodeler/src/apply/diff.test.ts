@@ -349,7 +349,63 @@ describe("buildSwapDiff", () => {
             },
           ],
         }),
-      ).toEqual([{ path, reason: "stale_location" }]);
+      ).toEqual([
+        {
+          path,
+          reason: "ambiguous_call_site",
+          line: stepRecords[0]!.callSite.line,
+          calls: 2,
+        },
+      ]);
+      expect(await readFile(join(root, path), "utf8")).toBe(source);
+    });
+  }
+
+  for (const [label, header, model] of [
+    ["a lookup table behind a helper", "", "modelFor(LAYER.router)"],
+    ["a lookup table indexed by a key", "", "MODELS[layer]"],
+    ["a parameter", "", "chosenModel"],
+    [
+      "an imported constant",
+      'import { ROUTER_MODEL } from "./models";',
+      "ROUTER_MODEL",
+    ],
+  ] as const) {
+    it(`refuses a call whose model comes from ${label}`, async () => {
+      const root = await copyFixture();
+      const path = "src/lookup.ts";
+      const source = [
+        'import { generateText } from "ai";',
+        header,
+        "export async function route(prompt: string, layer: string, chosenModel: string) {",
+        `  return generateText({ model: ${model}, prompt, telemetry: { functionId: "router" } });`,
+        "}",
+        "",
+      ].join("\n");
+      await writeFile(join(root, path), source);
+      const scanned = scan(root, createMatcherRegistry(), "project").filter(
+        ({ callSite }) => callSite.path === path,
+      );
+      expect(scanned).toHaveLength(1);
+      // Reconcile fills the model from the traces when the call does not name it.
+      const stepRecord = {
+        ...scanned[0]!,
+        currentModel: scanned[0]!.currentModel ?? "acme/large-1",
+      };
+
+      expect(
+        buildSwapDiff({
+          repoDir: root,
+          projectId: "project",
+          swaps: [
+            {
+              stepRecord,
+              fromModel: "acme/large-1",
+              toModel: "acme/small-1",
+            },
+          ],
+        }),
+      ).toEqual([{ path, reason: "model_outside_call", line: 4 }]);
       expect(await readFile(join(root, path), "utf8")).toBe(source);
     });
   }
@@ -428,7 +484,7 @@ describe("buildSwapDiff", () => {
           },
         ],
       }),
-    ).toEqual([{ path, reason: "stale_location" }]);
+    ).toEqual([{ path, reason: "ambiguous_call_site", line: 4, calls: 2 }]);
     expect(await readFile(join(root, path), "utf8")).toBe(source);
   });
 
@@ -652,11 +708,15 @@ describe("buildSwapDiff", () => {
   });
 
   it.each([
-    ['let activeModel = "acme/large-1";'],
-    ['/* const activeModel = "acme/large-1"; */'],
+    ['let activeModel = "acme/large-1";', { reason: "stale_location" }],
+    // With the constant only in a comment, nothing in the file binds the model.
+    [
+      '/* const activeModel = "acme/large-1"; */',
+      { reason: "model_outside_call", line: 3 },
+    ],
   ])(
     "does not rewrite a mutable or commented assignment",
-    async (assignment) => {
+    async (assignment, failure) => {
       const root = await copyFixture();
       const path = join(root, "src/not-constant.ts");
       await writeFile(
@@ -675,7 +735,7 @@ describe("buildSwapDiff", () => {
             { stepRecord, fromModel: "acme/large-1", toModel: "acme/small-1" },
           ],
         }),
-      ).toEqual([{ path: "src/not-constant.ts", reason: "stale_location" }]);
+      ).toEqual([{ path: "src/not-constant.ts", ...failure }]);
     },
   );
 });
