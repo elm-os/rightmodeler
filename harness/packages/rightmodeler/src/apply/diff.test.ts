@@ -432,6 +432,41 @@ describe("buildSwapDiff", () => {
     expect(await readFile(join(root, path), "utf8")).toBe(source);
   });
 
+  it("edits a call whose callee name also appears as a generic type on the line", async () => {
+    const root = await copyFixture();
+    const path = "src/typed-model.ts";
+    await writeFile(
+      join(root, path),
+      [
+        'import { ChatOpenAI } from "@langchain/openai";',
+        "export function build() {",
+        '  const llm: ChatOpenAI<Opts> = new ChatOpenAI({ model: "acme/x" });',
+        "  return llm;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const stepRecords = scan(root, createMatcherRegistry(), "project").filter(
+      ({ callSite }) => callSite.path === path,
+    );
+    expect(stepRecords).toHaveLength(1);
+
+    const file = successful(
+      buildSwapDiff({
+        repoDir: root,
+        projectId: "project",
+        swaps: [
+          {
+            stepRecord: stepRecords[0]!,
+            fromModel: "acme/x",
+            toModel: "acme/y",
+          },
+        ],
+      })[0],
+    );
+    expect(file.after).toBe(file.before.replace('"acme/x"', '"acme/y"'));
+  });
+
   it("supports a quoted model key", async () => {
     const root = await copyFixture();
     const path = join(root, "src/quoted-key.ts");

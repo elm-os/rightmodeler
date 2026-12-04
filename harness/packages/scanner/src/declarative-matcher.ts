@@ -352,7 +352,6 @@ export function compileDeclarativeMatchers(
                 position,
                 matchedText,
                 callee: calleeFromMatch(match[0], spec.slug),
-                filePath,
               }),
             );
           }

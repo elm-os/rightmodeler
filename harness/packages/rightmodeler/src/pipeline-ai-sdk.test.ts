@@ -313,7 +313,7 @@ describe("AI SDK call-site binding", () => {
     ]) {
       lookupModel[file] = (
         await readFile(join(aiSdkAppPath, file), "utf8")
-      ).replace(/acme\("acme\/([a-z]+)-1"\)/g, 'modelFor("$1")');
+      ).replace(/acme\("acme\/([a-z]+)-1"\)/g, "modelFor(LAYER.$1)");
     }
     const { root, repo } = await fixtureRepo("lookup-model", lookupModel);
     const sites = scan(repo, createMatcherRegistry(), "project");

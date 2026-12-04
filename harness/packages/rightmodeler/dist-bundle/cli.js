@@ -33199,30 +33199,10 @@ function argumentKeys(callText) {
   }).filter((key) => key !== void 0);
   return [...new Set(keys)].sort();
 }
-function wrapperPassesModelId(name, literal2, content) {
-  if (literal2.includes("/"))
-    return true;
-  const id = name.replaceAll("$", "\\$");
-  const bare = (source) => !/^(?:[./~#]|@\/)/.test(source);
-  const imports = [
-    new RegExp(`\\bimport\\s*(?:type\\s+)?\\{[^}]*(?<![\\w$])${id}(?![\\w$])[^}]*\\}\\s*from\\s*["']([^"']+)["']`, "g"),
-    new RegExp(`\\bimport\\s+${id}\\s+from\\s*["']([^"']+)["']`, "g")
-  ];
-  if (imports.some((pattern) => [...content.matchAll(pattern)].some((match) => bare(match[1])))) {
-    return true;
-  }
-  return new RegExp(`(?<![\\w$])${id}\\s*=\\s*create[A-Z][\\w$]*\\s*\\(`).test(content);
-}
-function extractModelId(text, content, filePath) {
-  const model = /\b(?:model|model_name)\s*[:=]\s*(?:([A-Za-z_$][\w$]*)\s*\(\s*)?["']([A-Za-z0-9](?:[A-Za-z0-9._:/-]|\\\/)*)["']/i.exec(text);
-  if (model !== null) {
-    const literal2 = model[2].replaceAll("\\/", "/");
-    const wrapper = model[1];
-    if (wrapper === void 0 || filePath?.endsWith(".py") === true || wrapperPassesModelId(wrapper, literal2, content)) {
-      return literal2;
-    }
-    return void 0;
-  }
+function extractModelId(text) {
+  const model = /\b(?:model|model_name)\s*[:=]\s*(?:[A-Za-z_$][\w$]*\s*\(\s*)?["']([A-Za-z0-9](?:[A-Za-z0-9._:/-]|\\\/)*)["']/i.exec(text);
+  if (model !== null)
+    return model[1].replaceAll("\\/", "/");
   const reference = /\b(?:model|model_name)\s*[:=]\s*([A-Za-z_$][\w$]*)(?![\w$])(?!\s*[.(\[])/i.exec(text);
   if (reference !== null)
     return reference[1];
@@ -33247,7 +33227,7 @@ function candidateFromText(params) {
     normalizedCallShape,
     needsTools: params.needsTools === true || keys.includes("tools"),
     needsStructuredOutput: params.needsStructuredOutput === true,
-    modelId: extractModelId(params.matchedText, params.content, params.filePath),
+    modelId: extractModelId(params.matchedText),
     line: params.content.slice(0, params.position).split("\n").length
   };
 }
@@ -33285,7 +33265,6 @@ function createCallMatcher(options) {
           position,
           matchedText,
           callee,
-          filePath,
           needsStructuredOutput: options.needsStructuredOutput,
           needsTools: options.needsTools
         });
@@ -33506,8 +33485,7 @@ function compileDeclarativeMatchers(inputs) {
               content,
               position,
               matchedText,
-              callee: calleeFromMatch(match[0], spec.slug),
-              filePath
+              callee: calleeFromMatch(match[0], spec.slug)
             }));
           }
         }
@@ -40274,15 +40252,21 @@ function locateReplacement(content, candidate, request) {
       `\\b${escapeRegExp(candidate.normalizedCallShape.callee)}\\s*[(<]`,
       "g"
     );
-    const callStarts = [...maskedLine.matchAll(calleePattern)];
-    if (callStarts.length !== 1) return null;
-    const calleeStart = start + callStarts[0].index;
-    const open2 = callOpenParen(
-      scanSource(content).mask,
-      calleeStart + candidate.normalizedCallShape.callee.length
+    const masked = scanSource(content).mask;
+    const callStarts = [...maskedLine.matchAll(calleePattern)].flatMap(
+      (match) => {
+        const calleeStart2 = start + match.index;
+        const open3 = callOpenParen(
+          masked,
+          calleeStart2 + candidate.normalizedCallShape.callee.length
+        );
+        return open3 === void 0 ? [] : [{ calleeStart: calleeStart2, open: open3 }];
+      }
     );
-    const end = open2 === void 0 ? -1 : callEnd(content, open2);
-    if (open2 === void 0 || end === -1) return null;
+    if (callStarts.length !== 1) return null;
+    const { calleeStart, open: open2 } = callStarts[0];
+    const end = callEnd(content, open2);
+    if (end === -1) return null;
     const callSpans = topLevelModelSpans(content, open2, end);
     if (callSpans === null) return null;
     spans = callSpans;

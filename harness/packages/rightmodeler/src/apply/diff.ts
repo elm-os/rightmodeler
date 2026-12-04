@@ -362,16 +362,23 @@ function locateReplacement(
       `\\b${escapeRegExp(candidate.normalizedCallShape.callee)}\\s*[(<]`,
       "g",
     );
-    const callStarts = [...maskedLine.matchAll(calleePattern)];
-    if (callStarts.length !== 1) return null;
-    const calleeStart = start + callStarts[0]!.index;
-    // The opening parenthesis comes after any type arguments.
-    const open = callOpenParen(
-      scanSource(content).mask,
-      calleeStart + candidate.normalizedCallShape.callee.length,
+    // The opening parenthesis comes after any type arguments. A callee name in a type
+    // position, as in `const llm: ChatOpenAI<Opts> = new ChatOpenAI(...)`, is not a call.
+    const masked = scanSource(content).mask;
+    const callStarts = [...maskedLine.matchAll(calleePattern)].flatMap(
+      (match) => {
+        const calleeStart = start + match.index;
+        const open = callOpenParen(
+          masked,
+          calleeStart + candidate.normalizedCallShape.callee.length,
+        );
+        return open === undefined ? [] : [{ calleeStart, open }];
+      },
     );
-    const end = open === undefined ? -1 : callEnd(content, open);
-    if (open === undefined || end === -1) return null;
+    if (callStarts.length !== 1) return null;
+    const { calleeStart, open } = callStarts[0]!;
+    const end = callEnd(content, open);
+    if (end === -1) return null;
     const callSpans = topLevelModelSpans(content, open, end);
     if (callSpans === null) return null;
     spans = callSpans;

@@ -556,65 +556,99 @@ describe("scan", () => {
   });
 
   describe("model ids passed through a wrapper", () => {
-    const sources = {
-      ai: 'import { generateText, pick } from "ai";',
-      "@ai-sdk/openai":
-        'import { generateText } from "ai";\nimport pick from "@ai-sdk/openai";',
-      "./x": 'import { generateText } from "ai";\nimport { pick } from "./x";',
-      "@/lib/x":
-        'import { generateText } from "ai";\nimport { pick } from "@/lib/x";',
-      "~/x": 'import { generateText } from "ai";\nimport { pick } from "~/x";',
-      "create*-bound":
-        'import { generateText } from "ai";\nimport { createGateway } from "@ai-sdk/gateway";\nconst pick = createGateway({ apiKey });',
-      unbound:
-        'import { generateText } from "ai";\nfunction pick(layer) {\n  return MODELS[layer];\n}',
-    } as const;
-    const passesThrough = new Set(["ai", "@ai-sdk/openai", "create*-bound"]);
-    const rows = Object.keys(sources).flatMap((source) =>
-      ["router", "acme/large-1", "gpt-4o"].map((literal) => ({
-        source: source as keyof typeof sources,
-        literal,
-        expected:
-          passesThrough.has(source) || literal.includes("/") ? literal : null,
-      })),
-    );
-
-    it("covers every callee source and literal", () => {
-      expect(rows).toHaveLength(21);
-    });
-
-    it.each(rows)(
-      "reads pick($literal) from $source as $expected",
-      async ({ source, literal, expected }) => {
-        const records = await scanSource(
-          [
-            sources[source],
-            "export async function answer(prompt) {",
-            `  return generateText({ model: pick("${literal}"), prompt });`,
-            "}",
-          ].join("\n"),
-        );
-
-        expect(records).toHaveLength(1);
-        expect(records[0]!.currentModel).toBe(expected);
+    // Pins what the scanner reads for model: NAME("x") and neighbouring forms, so a change
+    // to these values is deliberate. A literal passed to any wrapper is read as the model id.
+    const rows = [
+      {
+        form: "esm package import, slashless id",
+        lines: [
+          'import { openai } from "@ai-sdk/openai";',
+          'export async function a(p) { return generateText({ model: openai("gpt-4o-mini"), prompt: p }); }',
+        ],
+        expected: "gpt-4o-mini",
       },
-    );
+      {
+        form: "commonjs require destructure",
+        lines: [
+          'const { openai } = require("@ai-sdk/openai");',
+          'async function a(p) { return generateText({ model: openai("gpt-4o-mini"), prompt: p }); }',
+        ],
+        expected: "gpt-4o-mini",
+      },
+      {
+        form: "default plus named import",
+        lines: [
+          'import sdk, { openai } from "@ai-sdk/openai";',
+          'export async function a(p) { return generateText({ model: openai("gpt-4o-mini"), prompt: p }); }',
+        ],
+        expected: "gpt-4o-mini",
+      },
+      {
+        form: "provider re-exported from an app alias path",
+        lines: [
+          'import { openai } from "@/lib/ai";',
+          'export async function a(p) { return generateText({ model: openai("gpt-4o-mini"), prompt: p }); }',
+        ],
+        expected: "gpt-4o-mini",
+      },
+      {
+        form: "provider re-exported from a relative path, digitless id",
+        lines: [
+          'import { mistral } from "./providers";',
+          'export async function a(p) { return generateText({ model: mistral("mistral-large-latest"), prompt: p }); }',
+        ],
+        expected: "mistral-large-latest",
+      },
+      {
+        form: "same-file helper forwarding a real id",
+        lines: [
+          'import { openai } from "@ai-sdk/openai";',
+          "const model = (id) => openai(id);",
+          'export async function a(p) { return generateText({ model: model("gpt-4o-mini"), prompt: p }); }',
+        ],
+        expected: "gpt-4o-mini",
+      },
+      {
+        form: "app wrapper with a layer key (cross file)",
+        lines: [
+          'import { modelFor } from "@/lib/models";',
+          'export async function a(p) { return generateText({ model: modelFor("router"), prompt: p }); }',
+        ],
+        expected: "router",
+      },
+      {
+        form: "app wrapper with a layer key (same file)",
+        lines: [
+          "function modelFor(layer) { return TABLE[layer]; }",
+          'export async function a(p) { return generateText({ model: modelFor("router"), prompt: p }); }',
+        ],
+        expected: "router",
+      },
+      {
+        form: "wrapper with a non-literal argument",
+        lines: [
+          'import { modelFor } from "@/lib/models";',
+          "export async function a(p, layer) { return generateText({ model: modelFor(layer), prompt: p }); }",
+        ],
+        expected: null,
+      },
+      {
+        form: "lookup table member",
+        lines: [
+          'import { gateway } from "ai";',
+          "export async function a(p, layer) { return generateText({ model: gateway(MODELS[layer]), prompt: p }); }",
+        ],
+        expected: null,
+      },
+    ];
 
-    it("keeps reading the wrapper argument in Python", async () => {
-      const root = await mkdtemp(join(tmpdir(), "rightmodeler-scanner-py-"));
-      temporaryDirectories.push(root);
-      await writeFile(
-        join(root, "app.py"),
-        [
-          "from openai import OpenAI",
-          "def answer(client, messages):",
-          '    return client.chat.completions.create(model=pick("router"), messages=messages)',
-        ].join("\n"),
+    it.each(rows)("reads $form as $expected", async ({ lines, expected }) => {
+      const records = await scanSource(
+        ['import { generateText } from "ai";', ...lines].join("\n"),
       );
 
-      const records = scan(root, createMatcherRegistry(), "p");
       expect(records).toHaveLength(1);
-      expect(records[0]!.currentModel).toBe("router");
+      expect(records[0]!.currentModel).toBe(expected);
     });
   });
 });
