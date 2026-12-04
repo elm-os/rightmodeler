@@ -576,15 +576,14 @@ describe("candidate selection", { timeout: 120_000 }, () => {
 
   it("stops when no named model can be tried, giving each model's reason", async () => {
     const { estimate, warnings } = await project();
-    const notCheaper =
-      "it is not cheaper than the current model acme/large-1 (3 vs 1.5 USD per million tokens)";
 
     await expect(
-      estimate({ namedCandidates: ["acme/max-1", "large-1"] }),
+      estimate({ namedCandidates: ["large-1"] }),
     ).rejects.toMatchObject({
       exitCode: 2,
       code: "named_candidates_ineligible",
-      message: `None of the models named with --candidate can be tried at any call site: acme/large-1: it is the current model; acme/max-1: ${notCheaper}.`,
+      message:
+        "None of the models named with --candidate can be tried at any call site: acme/large-1: it is the current model.",
       remedy:
         "Name models that cost less than the recorded models and support what each call site needs, or remove --candidate to use the automatic shortlist.",
     });
@@ -594,9 +593,24 @@ describe("candidate selection", { timeout: 120_000 }, () => {
         message:
           "Family summarize: --candidate acme/large-1 was left out: it is the current model.",
       },
+    ]);
+  });
+
+  it("tries a named model that costs more than the recorded model", async () => {
+    const { estimate, warnings } = await project();
+
+    const estimated = await estimate({
+      namedCandidates: ["acme/max-1", "large-1"],
+    });
+
+    expect(estimated.shortlist.map(({ candidateIds }) => candidateIds)).toEqual(
+      [["acme/max-1"], ["acme/max-1"]],
+    );
+    expect(warnings).toEqual([
       {
         code: "shortlist_candidate_left_out",
-        message: `Family summarize: --candidate acme/max-1 was left out: ${notCheaper}.`,
+        message:
+          "Family summarize: --candidate acme/large-1 was left out: it is the current model.",
       },
     ]);
   });

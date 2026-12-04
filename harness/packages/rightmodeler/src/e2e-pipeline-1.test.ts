@@ -939,7 +939,7 @@ describe("built CLI pipeline", () => {
     }
   });
 
-  it("replays the models named with --candidate whatever their release date, and names each one it leaves out", async () => {
+  it("replays the models named with --candidate whatever their price and release date, and names each one it leaves out", async () => {
     const { repo } = await fixtureCopy("named-candidates");
     const stub = await startStub({ releasedDaysAgo: { "acme/lite-1": 200 } });
     const renamed = await startRenamedCatalogStub({
@@ -959,8 +959,6 @@ describe("built CLI pipeline", () => {
       repo,
     ];
     const env = { env: { [apiKeyEnv]: secret } };
-    const notCheaper =
-      "it is not cheaper than the current model acme/large-1 (3 vs 1.5 USD per million tokens)";
     const unknownRemedy =
       "Pass each --candidate as the provider's /models list spells it (vendor/model), then rerun.";
     try {
@@ -981,42 +979,33 @@ describe("built CLI pipeline", () => {
         namedCandidates: ["acme/max-1", "lite-1"],
         shortlist: [
           {
-            candidateIds: ["acme/lite-1"],
+            candidateIds: ["acme/lite-1", "acme/max-1"],
             droppedByReleaseWindow: 0,
-            namedCandidatesLeftOut: [
-              { modelId: "acme/max-1", reason: notCheaper },
-            ],
           },
           {
-            candidateIds: ["acme/lite-1"],
+            candidateIds: ["acme/lite-1", "acme/max-1"],
             droppedByReleaseWindow: 0,
-            namedCandidatesLeftOut: [
-              { modelId: "acme/max-1", reason: notCheaper },
-            ],
           },
         ],
       });
       expect(
-        named.stderr
-          .split("\n")
-          .filter(Boolean)
-          .map((line) => JSON.parse(line) as Record<string, unknown>),
-      ).toEqual([
-        {
-          event: "warning",
-          code: "shortlist_candidate_left_out",
-          message: `Family summarize: --candidate acme/max-1 was left out: ${notCheaper}.`,
-        },
-      ]);
+        (
+          JSON.parse(named.stdout) as {
+            shortlist: { namedCandidatesLeftOut?: unknown }[];
+          }
+        ).shortlist.map(({ namedCandidatesLeftOut }) => namedCandidatesLeftOut),
+      ).toEqual([undefined, undefined]);
+      expect(named.stderr).toBe("");
 
       const ineligible = await runCli(
-        ["estimate", ...options(stub.port), "--candidate", "acme/max-1"],
+        ["estimate", ...options(stub.port), "--candidate", "large-1"],
         env,
       );
       expect(ineligible.code, ineligible.stderr).toBe(2);
       expect(lastStderrEvent(ineligible)).toEqual({
         code: "named_candidates_ineligible",
-        message: `None of the models named with --candidate can be tried at any call site: acme/max-1: ${notCheaper}.`,
+        message:
+          "None of the models named with --candidate can be tried at any call site: acme/large-1: it is the current model.",
         remedy:
           "Name models that cost less than the recorded models and support what each call site needs, or remove --candidate to use the automatic shortlist.",
       });

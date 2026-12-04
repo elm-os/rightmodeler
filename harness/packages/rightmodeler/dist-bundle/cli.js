@@ -33167,11 +33167,16 @@ function shortlist(stepRecords, catalog, options = {}) {
     const unpricedCandidates = withinCeiling.filter((candidate) => blendedPrice(candidate) === null).length;
     const qualifiedBeforeFreePolicy = withinCeiling.filter((candidate) => {
       const candidatePrice = blendedPrice(candidate);
-      return candidatePrice !== null && currentPrice !== null && candidatePrice < currentPrice;
+      return candidatePrice !== null && currentPrice !== null && (named !== void 0 || candidatePrice < currentPrice);
     });
+    const currentReleasedAt = current.releasedAt;
+    const newer = named === void 0 && options.includeNewer === true && currentPrice !== null && typeof currentReleasedAt === "number" ? withinCeiling.filter((candidate) => {
+      const candidatePrice = blendedPrice(candidate);
+      return candidatePrice !== null && candidatePrice > 0 && candidatePrice >= currentPrice && typeof candidate.releasedAt === "number" && candidate.releasedAt > currentReleasedAt;
+    }) : [];
     const droppedFreeModels = options.includeFreeModels ? 0 : qualifiedBeforeFreePolicy.filter((candidate) => blendedPrice(candidate) === 0).length;
     const qualified = qualifiedBeforeFreePolicy.filter((candidate) => options.includeFreeModels || blendedPrice(candidate) !== 0);
-    if (qualified.length === 0 && (currentPrice === null || named === void 0 && unpricedCandidates > 0)) {
+    if (qualified.length === 0 && newer.length === 0 && (currentPrice === null || named === void 0 && unpricedCandidates > 0)) {
       return {
         stepId: step.stepId,
         candidates: [],
@@ -33186,10 +33191,14 @@ function shortlist(stepRecords, catalog, options = {}) {
         }
       };
     }
-    const inWindow = window === void 0 ? qualified : qualified.filter(({ releasedAt }) => typeof releasedAt === "number" && releasedAt >= window.since && (window.before === void 0 || releasedAt < window.before));
+    const insideWindow = (models) => window === void 0 ? models : models.filter(({ releasedAt }) => typeof releasedAt === "number" && releasedAt >= window.since && (window.before === void 0 || releasedAt < window.before));
+    const inWindow = insideWindow(qualified);
+    const newerInWindow = insideWindow(newer);
     const ranked = window === void 0 ? inWindow.sort((left, right) => blendedPrice(left) - blendedPrice(right) || compareText(left.id, right.id)) : cheaperAndNewerFirst(inWindow);
-    const candidates = ranked.slice(0, top);
-    const perMillion = (price2) => Number((price2 * 1e6).toPrecision(4));
+    const candidates = [
+      ...ranked.slice(0, top),
+      ...cheaperAndNewerFirst(newerInWindow).slice(0, top)
+    ];
     const leftOutReason = (model) => {
       const price2 = blendedPrice(model);
       if (model.id === current.id)
@@ -33215,9 +33224,6 @@ function shortlist(stepRecords, catalog, options = {}) {
       }
       if (price2 === null)
         return "the catalog gives it no per-token price";
-      if (price2 >= currentPrice) {
-        return `it is not cheaper than the current model ${current.id} (${perMillion(price2)} vs ${perMillion(currentPrice)} USD per million tokens)`;
-      }
       return "it is zero-priced; pass --include-free to try it";
     };
     const namedCandidatesLeftOut = [...named ?? []].filter((modelId) => !candidates.some(({ id }) => id === modelId)).map((modelId) => ({
@@ -33227,10 +33233,10 @@ function shortlist(stepRecords, catalog, options = {}) {
     return {
       stepId: step.stepId,
       candidates,
-      droppedByTop: Math.max(0, inWindow.length - top),
+      droppedByTop: Math.max(0, inWindow.length - top) + Math.max(0, newerInWindow.length - top),
       droppedFreeModels,
       droppedByOutputCeiling,
-      droppedByReleaseWindow: qualified.length - inWindow.length,
+      droppedByReleaseWindow: qualified.length - inWindow.length + (newer.length - newerInWindow.length),
       ...resolvedCurrentModelId === void 0 ? {} : { resolvedCurrentModelId },
       ...namedCandidatesLeftOut.length === 0 ? {} : { namedCandidatesLeftOut }
     };
