@@ -154,6 +154,12 @@ describe("report-only family decision", () => {
       familyDecision(verdict("f", "reject"), selected, gates(), pricier),
     ).toEqual({ decisionDisplay: "reject", effectiveRecommendation: false });
     expect(
+      familyDecision(verdict("f", "inconclusive"), selected, gates(), pricier),
+    ).toEqual({
+      decisionDisplay: "inconclusive",
+      effectiveRecommendation: false,
+    });
+    expect(
       familyDecision(verdict("f"), selected, gates(false), pricier),
     ).toEqual({
       decisionDisplay: "recommend (gated)",

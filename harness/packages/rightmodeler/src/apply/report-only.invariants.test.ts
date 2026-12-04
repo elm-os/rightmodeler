@@ -33,7 +33,7 @@ import {
 afterAll(removeTemporaryDirectories);
 
 const candidateId = "acme/large-2";
-const decisions = ["recommend", "reject", "abstain"] as const;
+const decisions = ["recommend", "reject", "abstain", "inconclusive"] as const;
 const cascadeStatuses: readonly ApplyCascadeStatus[] = [
   "confirmed",
   "not-required",
@@ -280,7 +280,7 @@ describe("report-only apply guard (I2)", () => {
       checkInvariant([familyCase]);
       checked += 1;
     }
-    expect(checked).toBe(20 * 4 * 3 * 2 * 5 * 4);
+    expect(checked).toBe(20 * 4 * 4 * 2 * 5 * 4);
   });
 
   it("exhaustive: no pricier or unpriced candidate is selected for two families", () => {
