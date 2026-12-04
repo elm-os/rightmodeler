@@ -12,6 +12,8 @@ import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import type { JsonValue } from "@rightmodeler/core";
+import { judgePreference } from "@rightmodeler/kernel";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createCodexLoginProvider } from "./codex-route.js";
@@ -338,6 +340,27 @@ describe("codex-login adapter", () => {
         justification: `Deterministic judge result ${digest(user)}.`,
       }),
     );
+  });
+
+  it("answers a preference request for the response that starts with its own reply", async () => {
+    const harness = await codexHarness();
+
+    const preference = await judgePreference({
+      chat: async (request) =>
+        harness.provider.chat({
+          model: request.model,
+          messages: request.messages,
+          responseFormat: request.responseFormat as JsonValue,
+        }),
+      judgeModel: luna,
+      supportsStructuredOutput: true,
+      request: "user: Say hello.",
+      accepted: "Hello there.",
+      candidate: "Deterministic reply 0123456789ab",
+    });
+
+    expect(preference.outcome).toBe("candidate");
+    expect(preference.orders.map(({ choice }) => choice)).toEqual(["2", "1"]);
   });
 
   it("leaves reasoning effort at each model's default", async () => {

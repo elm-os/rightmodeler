@@ -186,6 +186,19 @@ function missingIsolation() {
   return undefined;
 }
 
+// Prefers the response that starts with "Deterministic reply", the stub's
+// own replayed answer, so the preference is for the candidate in both orders.
+function preferenceAnswer(user, digest) {
+  const starts = (label) =>
+    user.includes(`<<<UNTRUSTED ${label}>>>\nDeterministic reply`);
+  const first = starts("RESPONSE 1");
+  return {
+    reason: `Deterministic preference ${digest}.`,
+    choice:
+      first === starts("RESPONSE 2") ? "no_preference" : first ? "1" : "2",
+  };
+}
+
 function outputSchema() {
   let text;
   try {
@@ -365,13 +378,17 @@ async function exec(stdin) {
     return;
   }
   const digest = createHash("sha256").update(stdin).digest("hex").slice(0, 12);
-  const answer = instructions.startsWith("You are a strict evaluation judge.")
-    ? JSON.stringify({
-        verdict: "equivalent",
-        score: 1,
-        justification: `Deterministic judge result ${digest}.`,
-      })
-    : `Deterministic reply ${digest}`;
+  const answer = instructions.startsWith(
+    "You are a strict evaluation judge comparing two responses to the same request.",
+  )
+    ? JSON.stringify(preferenceAnswer(stdin, digest))
+    : instructions.startsWith("You are a strict evaluation judge.")
+      ? JSON.stringify({
+          verdict: "equivalent",
+          score: 1,
+          justification: `Deterministic judge result ${digest}.`,
+        })
+      : `Deterministic reply ${digest}`;
   const [thread, started, message, completed] = capturedEvents(
     schemaFile === undefined ? "exec.jsonl" : "exec-output-schema.jsonl",
   ).filter(({ item }) => item?.type !== "error");

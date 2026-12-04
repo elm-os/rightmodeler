@@ -151,6 +151,19 @@ function failedResult(overrides) {
   return { ...result, ...overrides };
 }
 
+// Prefers the response that starts with "Deterministic reply", the stub's
+// own replayed answer, so the preference is for the candidate in both orders.
+function preferenceAnswer(user, digest) {
+  const starts = (label) =>
+    user.includes(`<<<UNTRUSTED ${label}>>>\nDeterministic reply`);
+  const first = starts("RESPONSE 1");
+  return {
+    reason: `Deterministic preference ${digest}.`,
+    choice:
+      first === starts("RESPONSE 2") ? "no_preference" : first ? "1" : "2",
+  };
+}
+
 function validSchema(text) {
   const types = [
     "string",
@@ -271,16 +284,21 @@ async function modelCall(stdin) {
   }
   const digest = createHash("sha256").update(stdin).digest("hex").slice(0, 12);
   const judge = system.startsWith("You are a strict evaluation judge.");
+  const preference = system.startsWith(
+    "You are a strict evaluation judge comparing two responses to the same request.",
+  );
   const quoted = judge && hasFault("quoted-justification");
-  const verdict = {
-    verdict: "equivalent",
-    score: 1,
-    justification: quoted
-      ? 'Candidate conveys the identical meaning as the reference sentence, paraphrasing "prior to its debut performance" as "before performing it publicly for the first time".'
-      : `Deterministic judge result ${digest}.`,
-  };
+  const verdict = preference
+    ? preferenceAnswer(stdin, digest)
+    : {
+        verdict: "equivalent",
+        score: 1,
+        justification: quoted
+          ? 'Candidate conveys the identical meaning as the reference sentence, paraphrasing "prior to its debut performance" as "before performing it publicly for the first time".'
+          : `Deterministic judge result ${digest}.`,
+      };
   const answer =
-    schema === undefined && !judge
+    schema === undefined && !judge && !preference
       ? `Deterministic reply ${digest}`
       : schema === undefined && quoted
         ? '{"verdict": "equivalent", "score": 1, "justification": "' +

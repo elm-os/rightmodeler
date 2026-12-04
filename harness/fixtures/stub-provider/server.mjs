@@ -66,6 +66,29 @@ const releasedDaysAgo = {
   "yotta/judge-2": 7,
 };
 
+function isPreferenceRequest(messages) {
+  return (
+    messages[0]?.role === "system" &&
+    messages[0].content.startsWith(
+      "You are a strict evaluation judge comparing two responses to the same request.",
+    )
+  );
+}
+
+// Prefers the response that starts with "Deterministic reply", the stub's
+// own replayed answer, so the preference is for the candidate in both orders.
+function preferenceAnswer(messages, digest) {
+  const user = messages.find(({ role }) => role === "user")?.content ?? "";
+  const starts = (label) =>
+    user.includes(`<<<UNTRUSTED ${label}>>>\nDeterministic reply`);
+  const first = starts("RESPONSE 1");
+  return {
+    reason: `Deterministic preference ${digest}.`,
+    choice:
+      first === starts("RESPONSE 2") ? "no_preference" : first ? "1" : "2",
+  };
+}
+
 function json(response, status, body, headers = {}) {
   response.writeHead(status, {
     "content-type": "application/json",
@@ -394,11 +417,13 @@ export async function startStubProvider({
                   : body.model === "yotta/judge-2" &&
                       !messageText.includes("Return strict JSON only")
                     ? "An unstructured judge requires an explicit JSON instruction."
-                    : JSON.stringify({
-                        verdict: judgeVerdict,
-                        score: judgeVerdict === "equivalent" ? 1 : 0,
-                        justification: `Deterministic judge result ${digest}.`,
-                      })
+                    : isPreferenceRequest(body.messages)
+                      ? JSON.stringify(preferenceAnswer(body.messages, digest))
+                      : JSON.stringify({
+                          verdict: judgeVerdict,
+                          score: judgeVerdict === "equivalent" ? 1 : 0,
+                          justification: `Deterministic judge result ${digest}.`,
+                        })
         : `Deterministic reply ${digest}`;
       if (body.stream === true) {
         const streamContent =

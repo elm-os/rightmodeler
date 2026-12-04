@@ -3,6 +3,8 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
+import type { JsonValue } from "@rightmodeler/core";
+import { judgePreference } from "@rightmodeler/kernel";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { PlanLoginError, PlanRouteUnavailableError } from "./plan-route.js";
@@ -218,6 +220,27 @@ describe("claude-login adapter", () => {
     );
     expect(response.substitution).toBeUndefined();
     expect(correctedResponse.substitution).toBeUndefined();
+  });
+
+  it("answers a preference request for the response that starts with its own reply", async () => {
+    const harness = await planStubHarness();
+
+    const preference = await judgePreference({
+      chat: async (request) =>
+        harness.provider.chat({
+          model: request.model,
+          messages: request.messages,
+          responseFormat: request.responseFormat as JsonValue,
+        }),
+      judgeModel: haiku,
+      supportsStructuredOutput: true,
+      request: "user: Say hello.",
+      accepted: "Hello there.",
+      candidate: "Deterministic reply 0123456789ab",
+    });
+
+    expect(preference.outcome).toBe("candidate");
+    expect(preference.orders.map(({ choice }) => choice)).toEqual(["2", "1"]);
   });
 
   it("prefers structured_output over the result text", async () => {

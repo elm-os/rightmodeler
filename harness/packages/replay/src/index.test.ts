@@ -17,6 +17,7 @@ import {
 } from "@rightmodeler/core";
 import {
   aggregate,
+  judgePreference,
   judgeExecution,
   pickJudges,
   type JudgeChat,
@@ -3386,6 +3387,24 @@ describe("Mode A replay", () => {
       detail: "fixture plan limit",
     });
   }
+
+  it("answers a preference request for the response that starts with its own reply, in both orders and both output modes", async () => {
+    for (const { judgeModel, supportsStructuredOutput } of [
+      { judgeModel: "zeta/judge-1", supportsStructuredOutput: true },
+      { judgeModel: "yotta/judge-2", supportsStructuredOutput: false },
+    ]) {
+      const preference = await judgePreference({
+        chat: providerJudge,
+        judgeModel,
+        supportsStructuredOutput,
+        request: "user: Say hello.",
+        accepted: "Hello there.",
+        candidate: "Deterministic reply 0123456789abcdef",
+      });
+      expect(preference.outcome).toBe("candidate");
+      expect(preference.orders.map(({ choice }) => choice)).toEqual(["2", "1"]);
+    }
+  });
 
   it("records two attempts but one terminal execution after a one-time 429", async () => {
     const result = await run([
