@@ -10,6 +10,7 @@ import type {
   Execution,
   Fact,
   LifecycleEvent,
+  PreferenceJudgment,
   RequestAttempt,
   SpendEvent,
 } from "./facts.js";
@@ -80,6 +81,16 @@ const assessment = {
   artifactRef: { path: "artifacts/result.json" },
 } satisfies Assessment;
 
+const preference = {
+  preferenceId: "preference-1",
+  executionId: "execution-1",
+  judgeModel: "zeta/judge",
+  judgeProvider: "openrouter",
+  rubricVersion: "preference-swap-v1",
+  outcome: "candidate",
+  artifactRef: { orders: [] },
+} satisfies PreferenceJudgment;
+
 const spendEvent = {
   actor: "judge",
   phase: "revalidate",
@@ -135,6 +146,7 @@ describe("readLedger", () => {
       writeFact(store, "execution", execution),
       writeFact(store, "request-attempt", requestAttempt),
       writeFact(store, "assessment", assessment),
+      writeFact(store, "preference", preference),
       writeFact(store, "spend", spendEvent),
       writeFact(store, "cascade", cascadeFinding),
       writeFact(store, "lifecycle", lifecycle),
@@ -144,6 +156,7 @@ describe("readLedger", () => {
       executions: [execution],
       requestAttempts: [requestAttempt],
       assessments: [assessment],
+      preferences: [preference],
       spendEvents: [spendEvent],
       cascadeFindings: [cascadeFinding],
       lifecycleEvents: [lifecycle],
@@ -206,6 +219,7 @@ describe("readLedger", () => {
       executions: [],
       requestAttempts: [],
       assessments: [],
+      preferences: [],
       spendEvents: [],
       cascadeFindings: [],
       lifecycleEvents: [],

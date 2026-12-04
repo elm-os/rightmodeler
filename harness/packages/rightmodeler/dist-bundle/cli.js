@@ -25277,6 +25277,21 @@ var assessmentSchema = external_exports.strictObject({
   evaluatorIdentity: requiredStringSchema.optional(),
   artifactRef: jsonValueSchema
 }).readonly();
+var preferenceOutcomeSchema = external_exports.enum([
+  "candidate",
+  "accepted",
+  "no_preference",
+  "inconsistent"
+]);
+var preferenceJudgmentSchema = external_exports.strictObject({
+  preferenceId: requiredStringSchema,
+  executionId: requiredStringSchema,
+  judgeModel: requiredStringSchema,
+  judgeProvider: requiredStringSchema,
+  rubricVersion: requiredStringSchema,
+  outcome: preferenceOutcomeSchema,
+  artifactRef: jsonValueSchema
+}).readonly();
 var spendEventSchema = external_exports.strictObject({
   actor: requiredStringSchema,
   phase: requiredStringSchema,
@@ -25331,6 +25346,7 @@ var factSchema = external_exports.union([
   executionSchema,
   requestAttemptSchema,
   assessmentSchema,
+  preferenceJudgmentSchema,
   spendEventSchema,
   cascadeFindingSchema,
   lifecycleEventSchema
@@ -25614,6 +25630,7 @@ async function readLedger(store, projectId3) {
   const executions = [];
   const requestAttempts = [];
   const assessments = [];
+  const preferences = [];
   const spendEvents = [];
   const cascadeFindings = [];
   const lifecycleEvents = [];
@@ -25628,6 +25645,8 @@ async function readLedger(store, projectId3) {
       lifecycleEvents.push(fact);
     else if ("actor" in fact)
       spendEvents.push(fact);
+    else if ("preferenceId" in fact)
+      preferences.push(fact);
     else
       executions.push(fact);
   }
@@ -25636,6 +25655,7 @@ async function readLedger(store, projectId3) {
     executions,
     requestAttempts,
     assessments,
+    preferences,
     spendEvents,
     cascadeFindings,
     lifecycleEvents,

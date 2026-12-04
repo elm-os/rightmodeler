@@ -87,6 +87,29 @@ export const assessmentSchema = z
   .readonly();
 export type Assessment = z.infer<typeof assessmentSchema>;
 
+// A judge's opinion on which of two answers serves the request better. It is
+// deliberately not an Assessment, so nothing that reads assessments (gates,
+// resume, judge disagreement, export) can ever see it.
+export const preferenceOutcomeSchema = z.enum([
+  "candidate",
+  "accepted",
+  "no_preference",
+  "inconsistent",
+]);
+
+export const preferenceJudgmentSchema = z
+  .strictObject({
+    preferenceId: requiredStringSchema,
+    executionId: requiredStringSchema,
+    judgeModel: requiredStringSchema,
+    judgeProvider: requiredStringSchema,
+    rubricVersion: requiredStringSchema,
+    outcome: preferenceOutcomeSchema,
+    artifactRef: jsonValueSchema,
+  })
+  .readonly();
+export type PreferenceJudgment = z.infer<typeof preferenceJudgmentSchema>;
+
 export const spendEventSchema = z
   .strictObject({
     actor: requiredStringSchema,
@@ -157,6 +180,7 @@ export const factSchema = z.union([
   executionSchema,
   requestAttemptSchema,
   assessmentSchema,
+  preferenceJudgmentSchema,
   spendEventSchema,
   cascadeFindingSchema,
   lifecycleEventSchema,

@@ -16,9 +16,24 @@ export interface ModelCatalogEntry {
   requiresReasoning?: boolean;
 }
 
-export function blendedPrice(model: ModelCatalogEntry): number | null {
+export function blendedPrice(
+  model: Pick<ModelCatalogEntry, "pricing">,
+): number | null {
   if (model.pricing === null) return null;
   return (3 * model.pricing.input + model.pricing.output) / 4;
+}
+
+// The one list-price comparison that decides whether a candidate is report
+// only. Unknown when either price is missing, so callers must decide what an
+// unknown price means instead of treating it as cheaper.
+export function costsMoreThanRecorded(
+  candidatePricing: ModelPricing | null | undefined,
+  recordedPricing: ModelPricing | null | undefined,
+): boolean | undefined {
+  const candidate = blendedPrice({ pricing: candidatePricing ?? null });
+  const recorded = blendedPrice({ pricing: recordedPricing ?? null });
+  if (candidate === null || recorded === null) return undefined;
+  return candidate > recorded;
 }
 
 export function withoutFastTiers(

@@ -10,6 +10,8 @@ import {
   factSchema,
   lifecycleEventKindSchema,
   lifecycleEventSchema,
+  preferenceJudgmentSchema,
+  preferenceOutcomeSchema,
   requestAttemptSchema,
   spendEventSchema,
   streamOutcomeSchema,
@@ -52,6 +54,16 @@ const assessment = {
     providerRunId: "provider-run-1",
     path: "artifacts/result.json",
   },
+};
+
+const preferenceJudgment = {
+  preferenceId: "preference-1",
+  executionId: "execution-1",
+  judgeModel: "zeta/judge",
+  judgeProvider: "openrouter",
+  rubricVersion: "preference-swap-v1",
+  outcome: "no_preference",
+  artifactRef: { orders: ["accepted_first", "candidate_first"] },
 };
 
 const spendEvent = {
@@ -104,6 +116,11 @@ const fixtures: ReadonlyArray<{
     value: requestAttempt,
   },
   { name: "Assessment", schema: assessmentSchema, value: assessment },
+  {
+    name: "PreferenceJudgment",
+    schema: preferenceJudgmentSchema,
+    value: preferenceJudgment,
+  },
   { name: "SpendEvent", schema: spendEventSchema, value: spendEvent },
   {
     name: "CascadeFinding",
@@ -177,6 +194,12 @@ describe("fact schemas", () => {
       "isolated",
       "inconclusive",
     ]);
+    expect(preferenceOutcomeSchema.options).toEqual([
+      "candidate",
+      "accepted",
+      "no_preference",
+      "inconsistent",
+    ]);
     expect(lifecycleEventKindSchema.options).toEqual([
       "apply_started",
       "pr_opened",
@@ -187,6 +210,24 @@ describe("fact schemas", () => {
       "pr_merged",
       "watch_ended",
     ]);
+  });
+
+  it("keeps a preference judgment apart from an assessment", () => {
+    expect(
+      preferenceJudgmentSchema.safeParse({
+        ...preferenceJudgment,
+        outcome: "tie",
+      }).success,
+    ).toBe(false);
+    expect(
+      preferenceJudgmentSchema.safeParse({
+        ...preferenceJudgment,
+        judgeModel: "",
+      }).success,
+    ).toBe(false);
+    expect(assessmentSchema.safeParse(preferenceJudgment).success).toBe(false);
+    expect(preferenceJudgmentSchema.safeParse(assessment).success).toBe(false);
+    expect(factSchema.parse(preferenceJudgment)).toEqual(preferenceJudgment);
   });
 
   it("rejects negative costs", () => {
