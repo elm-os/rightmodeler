@@ -7313,11 +7313,27 @@ async function buildReport(
     replayedCorpus,
     verdicts,
   );
+  // A screened candidate's measured cost comes from its own shortlist-half
+  // verdict, which names the candidate whose executions are counted.
+  const shortlistVerdicts = decisionOutput.allVerdicts.filter(
+    ({ corpusSplit }) => corpusSplit === "shortlist",
+  );
+  const screenedReceipts = familyReceipts(
+    ledger,
+    plan,
+    replay,
+    replayedCorpus,
+    shortlistVerdicts,
+  ).map((receipt, index) => ({
+    ...receipt,
+    candidateId: shortlistVerdicts[index]!.candidateId,
+  }));
   const candidates = reportCandidates(
     decisionOutput.families,
     plan,
     replay.candidates,
     receipts,
+    screenedReceipts,
     context.release.gate.passFraction,
   );
   return {
@@ -7551,9 +7567,16 @@ export function reportCandidates(
   plan: z.infer<typeof replayPlanSchema>,
   candidates: z.infer<typeof replayOutputSchema>["candidates"],
   receipts: readonly FamilyReceipt[],
+  screenedReceipts: readonly (FamilyReceipt & { candidateId: string })[],
   passFraction: number,
 ): ReportData["candidates"] {
-  const costsMore = costsMoreRows(families, plan, candidates, receipts);
+  const costsMore = costsMoreRows(
+    families,
+    plan,
+    candidates,
+    receipts,
+    screenedReceipts,
+  );
   return costsMore.length === 0 &&
     families.every(({ screening }) => screening === undefined)
     ? undefined
@@ -7568,6 +7591,7 @@ function costsMoreRows(
   plan: z.infer<typeof replayPlanSchema>,
   candidates: z.infer<typeof replayOutputSchema>["candidates"],
   receipts: readonly FamilyReceipt[],
+  screenedReceipts: readonly (FamilyReceipt & { candidateId: string })[],
 ): CostsMoreRow[] {
   return families.flatMap((family) => {
     const recordedModels = [
@@ -7649,7 +7673,11 @@ function costsMoreRows(
             screeningOutcome(screened.outcome, family.decisionDisplay),
             "shortlist",
             screened.preference,
-            undefined,
+            screenedReceipts.find(
+              (receipt) =>
+                receipt.familyId === family.familyId &&
+                receipt.candidateId === screened.candidateId,
+            ),
           ),
         ),
     ];
@@ -7691,7 +7719,7 @@ export function candidateSections(
       : [
           "## Candidates that cost more than the recorded model",
           "",
-          "Report only. These candidates have a higher list price than the recorded model, so rightmodeler replays, judges and reports them but does not open a pull request for them, and apply refuses with candidate_costs_more. To make the change, edit the model identifier by hand. List prices are blended USD per million tokens, input weighted three to one over output. The judge preference is the judge's opinion: on each case where the candidate's answer was not judged equivalent to the accepted output, a judge from another vendor was shown the request and both answers under neutral labels, in both orders, and asked which serves the request better. It is asked only on those cases, so it says nothing about the rest. It is not ground truth and not a release gate.",
+          "Report only. These candidates have a higher list price than the recorded model, so rightmodeler replays, judges and reports them but does not open a pull request for them, and apply refuses with candidate_costs_more. To make the change, edit the model identifier by hand. List prices are blended USD per million tokens, input weighted three to one over output. Measured cost is per case over the cases that candidate was replayed on: both halves for a candidate that ran on the held-out half, the shortlist half otherwise. The judge preference is the judge's opinion: on each case where the candidate's answer was not judged equivalent to the accepted output, a judge from another vendor was shown the request and both answers under neutral labels, in both orders, and asked which serves the request better. It is asked only on those cases, so it says nothing about the rest. It is not ground truth and not a release gate.",
           "",
           "| Family | Candidate | Recorded model (list price) | Decision | Candidate list price | Measured $/case, candidate vs recorded | Judge | Judge preference on differing cases (held-out half) |",
           "| --- | --- | --- | --- | --- | --- | --- | --- |",

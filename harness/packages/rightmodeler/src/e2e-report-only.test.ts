@@ -310,6 +310,35 @@ describe("report-only candidates end to end", () => {
     }
   });
 
+  it("shows the measured cost of a candidate that costs more and was not sent to the held-out half", async () => {
+    const { repo, traces } = await reportOnlyFixture("report-only-screened");
+    const stub = await startStub();
+    try {
+      const result = await runCli(
+        initArgs(traces, repo, stub.port, [
+          "--candidate",
+          "acme/lite-1",
+          "--candidate",
+          "acme/max-1",
+        ]),
+        env,
+      );
+      // The cheaper candidate wins and is recommended.
+      expect(result.code, result.stderr).toBe(1);
+      const text = await report(repo);
+      expect(text).toContain(
+        "\n| summarize | acme/max-1 | 3 | 35/35 (100.0%) | pass | passed; not sent to the held-out half: a cheaper candidate passed |",
+      );
+      const row = text.match(
+        /^\| summarize \| acme\/max-1 \| acme\/large-1 \(1\.5\), acme\/small-1 \(0\.35\) \| passed; not sent to the held-out half: a cheaper candidate passed \| 3 \| \$(0\.\d+) vs \$(0\.\d+) \|.*$/mu,
+      );
+      expect(row, text).not.toBeNull();
+      expect(Number(row![1])).toBeGreaterThan(Number(row![2]));
+    } finally {
+      await stub.close();
+    }
+  });
+
   it("shortlists a newer model that costs more only with --include-newer, as report only", async () => {
     const { repo, traces } = await reportOnlyFixture("report-only-newer");
     // acme/max-1 is released after both recorded models, and acme/lite-1 is

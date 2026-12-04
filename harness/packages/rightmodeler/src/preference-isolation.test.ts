@@ -673,7 +673,7 @@ describe("judge preference report sections", () => {
   const screeningCaption = (adjustment: string) =>
     `Screening results, not release gates. Each candidate's agreement on the shortlist half must reach 0.75 to stay in the running. Only the cheapest candidate by list price that passes goes on to the held-out half, where the release gates apply with a lower bound adjusted for ${adjustment}. A candidate that passed the screen but was not sent to the held-out half has no release verdict; name it alone with --candidate to get one.`;
   const costsMoreCaption =
-    "Report only. These candidates have a higher list price than the recorded model, so rightmodeler replays, judges and reports them but does not open a pull request for them, and apply refuses with candidate_costs_more. To make the change, edit the model identifier by hand. List prices are blended USD per million tokens, input weighted three to one over output. The judge preference is the judge's opinion: on each case where the candidate's answer was not judged equivalent to the accepted output, a judge from another vendor was shown the request and both answers under neutral labels, in both orders, and asked which serves the request better. It is asked only on those cases, so it says nothing about the rest. It is not ground truth and not a release gate.";
+    "Report only. These candidates have a higher list price than the recorded model, so rightmodeler replays, judges and reports them but does not open a pull request for them, and apply refuses with candidate_costs_more. To make the change, edit the model identifier by hand. List prices are blended USD per million tokens, input weighted three to one over output. Measured cost is per case over the cases that candidate was replayed on: both halves for a candidate that ran on the held-out half, the shortlist half otherwise. The judge preference is the judge's opinion: on each case where the candidate's answer was not judged equivalent to the accepted output, a judge from another vendor was shown the request and both answers under neutral labels, in both orders, and asked which serves the request better. It is asked only on those cases, so it says nothing about the rest. It is not ground truth and not a release gate.";
   const screeningHeader = [
     "| Family | Candidate | List price (USD per million tokens) | Agreement | Screen | Outcome | Judge preference on differing cases |",
     "| --- | --- | --- | --- | --- | --- | --- |",
@@ -688,6 +688,13 @@ describe("judge preference report sections", () => {
     incumbentCostPerCaseUsd: 0.000_001,
     costDeltaPct: 100,
     winnerLatencyP50Ms: null,
+  };
+  // The pricier candidate's shortlist-half receipt, for a row that did not run
+  // on the held-out half.
+  const screenedReceipt = {
+    ...receipt,
+    candidateId,
+    winnerCostPerCaseUsd: 0.000_003,
   };
   const measuredReadout = (
     counts: Partial<Extract<PreferenceReadout, { status: "measured" }>>,
@@ -846,6 +853,7 @@ describe("judge preference report sections", () => {
       plan(true),
       replay("pricier").candidates,
       [receipt],
+      [],
       policy.passFraction,
     );
     expect(candidateSections(families, data!)).toEqual([
@@ -881,6 +889,7 @@ describe("judge preference report sections", () => {
       plan(false),
       replay("pricier").candidates,
       [receipt],
+      [],
       policy.passFraction,
     );
     const sections = candidateSections(families, data!);
@@ -920,6 +929,7 @@ describe("judge preference report sections", () => {
             : { ...assignment, currentPricing },
         ),
         [receipt],
+        [],
         policy.passFraction,
       );
       return candidateSections(families, data!).at(-4);
@@ -962,6 +972,7 @@ describe("judge preference report sections", () => {
       plan(true),
       replay("pricier").candidates,
       [],
+      [screenedReceipt],
       policy.passFraction,
     );
     const cell =
@@ -979,7 +990,7 @@ describe("judge preference report sections", () => {
       costsMoreCaption,
       "",
       ...costsMoreHeader,
-      `| fam | beta/cand | acme/large-1 (1) | screened out | 2 | n/a vs n/a | gamma/judge | not run on the held-out half; shortlist half: ${cell} |`,
+      `| fam | beta/cand | acme/large-1 (1) | screened out | 2 | $0.000003 vs $0.000001 | gamma/judge | not run on the held-out half; shortlist half: ${cell} |`,
       "",
       "- fam, beta/cand (shortlist half): prefers candidate s00; accepted s01; unanswered s02, s03",
       "",
@@ -1015,6 +1026,7 @@ describe("judge preference report sections", () => {
       plan(true),
       replay("pricier", "judge", models).candidates,
       [receipt],
+      [screenedReceipt],
       policy.passFraction,
     );
     const cell =
@@ -1037,7 +1049,7 @@ describe("judge preference report sections", () => {
       costsMoreCaption,
       "",
       ...costsMoreHeader,
-      `| fam | beta/cand | acme/large-1 (1) | passed; not sent to the held-out half: a cheaper candidate passed | 2 | n/a vs n/a | gamma/judge | not run on the held-out half; shortlist half: ${cell} |`,
+      `| fam | beta/cand | acme/large-1 (1) | passed; not sent to the held-out half: a cheaper candidate passed | 2 | $0.000003 vs $0.000001 | gamma/judge | not run on the held-out half; shortlist half: ${cell} |`,
       "",
       "- fam, beta/cand (shortlist half): prefers candidate s00",
       "",
@@ -1064,6 +1076,7 @@ describe("judge preference report sections", () => {
       plan(false),
       replay("pricier", "promptfoo").candidates,
       [receipt],
+      [],
       policy.passFraction,
     );
     const sections = candidateSections(families, data!);
@@ -1121,6 +1134,7 @@ describe("judge preference report sections", () => {
         plan(false),
         replay("cheaper").candidates,
         [receipt],
+        [],
         policy.passFraction,
       ),
     ).toBeUndefined();

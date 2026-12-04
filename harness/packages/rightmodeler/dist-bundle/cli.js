@@ -45271,7 +45271,7 @@ async function askRoute(options, statuses) {
   const way = await menu(
     options,
     [
-      "How should rightmodeler call models? Replay sends your recorded calls to cheaper models, or to models you name, and a judge model from another vendor grades each answer.",
+      "How should rightmodeler call models? Replay sends your recorded calls to candidate models, and a judge model from another vendor grades each answer.",
       ...statuses.map(({ line }) => `  ${line}`)
     ],
     [
@@ -51742,11 +51742,25 @@ async function buildReport(context2, ledger) {
     replayedCorpus,
     verdicts
   );
+  const shortlistVerdicts = decisionOutput.allVerdicts.filter(
+    ({ corpusSplit }) => corpusSplit === "shortlist"
+  );
+  const screenedReceipts = familyReceipts(
+    ledger,
+    plan,
+    replay,
+    replayedCorpus,
+    shortlistVerdicts
+  ).map((receipt2, index) => ({
+    ...receipt2,
+    candidateId: shortlistVerdicts[index].candidateId
+  }));
   const candidates = reportCandidates(
     decisionOutput.families,
     plan,
     replay.candidates,
     receipts,
+    screenedReceipts,
     context2.release.gate.passFraction
   );
   return {
@@ -51934,11 +51948,17 @@ function renderReport(report) {
     lines.push(...renderCodeContext(report.codeContext), "");
   return lines.join("\n");
 }
-function reportCandidates(families, plan, candidates, receipts, passFraction) {
-  const costsMore = costsMoreRows(families, plan, candidates, receipts);
+function reportCandidates(families, plan, candidates, receipts, screenedReceipts, passFraction) {
+  const costsMore = costsMoreRows(
+    families,
+    plan,
+    candidates,
+    receipts,
+    screenedReceipts
+  );
   return costsMore.length === 0 && families.every(({ screening }) => screening === void 0) ? void 0 : { passFraction, costsMore };
 }
-function costsMoreRows(families, plan, candidates, receipts) {
+function costsMoreRows(families, plan, candidates, receipts, screenedReceipts) {
   return families.flatMap((family) => {
     const recordedModels = [
       ...new Map(
@@ -51998,7 +52018,9 @@ function costsMoreRows(families, plan, candidates, receipts) {
           screeningOutcome(screened.outcome, family.decisionDisplay),
           "shortlist",
           screened.preference,
-          void 0
+          screenedReceipts.find(
+            (receipt2) => receipt2.familyId === family.familyId && receipt2.candidateId === screened.candidateId
+          )
         )
       )
     ];
@@ -52028,7 +52050,7 @@ function candidateSections(families, candidates) {
     ...candidates.costsMore.length === 0 ? [] : [
       "## Candidates that cost more than the recorded model",
       "",
-      "Report only. These candidates have a higher list price than the recorded model, so rightmodeler replays, judges and reports them but does not open a pull request for them, and apply refuses with candidate_costs_more. To make the change, edit the model identifier by hand. List prices are blended USD per million tokens, input weighted three to one over output. The judge preference is the judge's opinion: on each case where the candidate's answer was not judged equivalent to the accepted output, a judge from another vendor was shown the request and both answers under neutral labels, in both orders, and asked which serves the request better. It is asked only on those cases, so it says nothing about the rest. It is not ground truth and not a release gate.",
+      "Report only. These candidates have a higher list price than the recorded model, so rightmodeler replays, judges and reports them but does not open a pull request for them, and apply refuses with candidate_costs_more. To make the change, edit the model identifier by hand. List prices are blended USD per million tokens, input weighted three to one over output. Measured cost is per case over the cases that candidate was replayed on: both halves for a candidate that ran on the held-out half, the shortlist half otherwise. The judge preference is the judge's opinion: on each case where the candidate's answer was not judged equivalent to the accepted output, a judge from another vendor was shown the request and both answers under neutral labels, in both orders, and asked which serves the request better. It is asked only on those cases, so it says nothing about the rest. It is not ground truth and not a release gate.",
       "",
       "| Family | Candidate | Recorded model (list price) | Decision | Candidate list price | Measured $/case, candidate vs recorded | Judge | Judge preference on differing cases (held-out half) |",
       "| --- | --- | --- | --- | --- | --- | --- | --- |",
