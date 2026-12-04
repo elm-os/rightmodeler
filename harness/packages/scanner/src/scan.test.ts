@@ -381,4 +381,47 @@ describe("scan", () => {
       capabilityRequirements: ["structured_output"],
     });
   });
+
+  it("keeps same-shape calls that distinct functionIds tell apart and reports the rest", async () => {
+    const root = await mkdtemp(join(tmpdir(), "rightmodeler-scanner-same-"));
+    temporaryDirectories.push(root);
+    await mkdir(join(root, "src"));
+    await writeFile(
+      join(root, "src/a.ts"),
+      [
+        'import { generateText } from "ai";',
+        "export async function enrich(doc) {",
+        "  return Promise.all([",
+        '    generateText({ model, prompt: doc, telemetry: { functionId: "summary" } }),',
+        '    generateText({ model, prompt: doc, telemetry: { functionId: "keywords" } }),',
+        "  ]);",
+        "}",
+        "export async function retry(doc) {",
+        "  try {",
+        "    return await generateText({ model, prompt: doc });",
+        "  } catch {",
+        "    return generateText({ model, prompt: doc });",
+        "  }",
+        "}",
+      ].join("\n"),
+    );
+
+    const result = scanRepository(root, createMatcherRegistry(), "p");
+
+    expect(
+      result.records.map(({ callSite, traceKey }) => [callSite.line, traceKey]),
+    ).toEqual([
+      [4, "summary"],
+      [5, "keywords"],
+      [10, undefined],
+    ]);
+    expect(new Set(result.records.map(({ stepId }) => stepId)).size).toBe(3);
+    expect(
+      result.collapsed.map(({ path, kept, dropped }) => [
+        path,
+        kept.line,
+        dropped.map(({ line }) => line),
+      ]),
+    ).toEqual([["src/a.ts", 10, [12]]]);
+  });
 });

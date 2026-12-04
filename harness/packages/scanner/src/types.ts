@@ -14,6 +14,11 @@ export interface CandidateMatch {
   traceKey?: string;
   /** Display metadata only. This value must never participate in identity. */
   line: number;
+  /**
+   * Display metadata only, never part of identity. Marks a candidate found only by a
+   * detection rule added in this release, so it orders after the calls found before.
+   */
+  extension?: boolean;
 }
 
 export interface Matcher extends MatcherPlugin {

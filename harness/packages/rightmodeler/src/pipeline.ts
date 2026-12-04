@@ -100,7 +100,7 @@ import {
   IGNORED_DIRECTORIES,
   loadDeclarativeMatchers,
   reconcile,
-  scan,
+  scanRepository,
   type DeclarativeMatcher,
 } from "@rightmodeler/scanner";
 import { z } from "zod";
@@ -254,7 +254,7 @@ const DEFAULT_QUALITY_FLOOR = 0.85;
 const AVAILABILITY_FLOOR = 0.7;
 const GATE_POLICY_BASE_VERSION = "phase-a-v3";
 const REPLAY_PROMPT_REVISION = "replay-prompt-v1";
-const SCAN_REVISION = "scan-trace-key-v1";
+const SCAN_REVISION = "scan-call-sites-v2";
 const TRACE_BINDING_REVISION = "sendable-cases-v1";
 const TRACE_READER_REVISION = "gateway-exclusions-v1";
 const API_KEY_ENV_DEFAULT = "RIGHTMODELER_API_KEY";
@@ -2822,11 +2822,21 @@ async function executeScan(
   inputDigestValue: string,
 ): Promise<string> {
   const revision = await repositoryRevision(context.repo);
-  const records = scan(
+  const { records, collapsed } = scanRepository(
     context.repo,
     createMatcherRegistry(context.matchers ?? []),
     context.projectId,
   );
+  for (const { path, kept, dropped } of collapsed) {
+    const lines = [kept, ...dropped]
+      .map(({ line }) => line)
+      .sort((left, right) => left - right);
+    const listed = `${lines.slice(0, -1).join(", ")} and ${lines.at(-1)}`;
+    context.reporter.warning(
+      "call_sites_collapsed",
+      `${path} lines ${listed}: ${lines.length} ${kept.label} calls in ${kept.enclosingSymbolPath} have the same shape and no distinct literal telemetry functionId, so they are scanned as one call site. Give each call its own literal telemetry functionId.`,
+    );
+  }
   const coverage = evaluateCoverage({
     stepRecords: records,
     fileUniverse: (await contextRepositoryFiles(context)).map(

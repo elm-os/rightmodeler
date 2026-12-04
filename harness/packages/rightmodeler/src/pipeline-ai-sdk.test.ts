@@ -522,6 +522,67 @@ describe("AI SDK call-site binding", () => {
       message: expect.stringContaining("Family summarize: 6 of"),
     });
   }, 120_000);
+
+  it("warns once per group of same-shape calls that no functionId tells apart", async () => {
+    const { root, repo } = await fixtureRepo("collapsed", {
+      "src/retry.mjs": [
+        'import { generateText } from "ai";',
+        'import { acme } from "./provider.mjs";',
+        "export async function retry(prompt) {",
+        "  try {",
+        '    return await generateText({ model: acme("acme/large-1"), prompt });',
+        "  } catch {",
+        '    await generateText({ model: acme("acme/large-1"), prompt });',
+        '    return generateText({ model: acme("acme/large-1"), prompt });',
+        "  }",
+        "}",
+        "export async function enrich(prompt) {",
+        "  return Promise.all([",
+        '    generateText({ model: acme("acme/large-1"), prompt, telemetry: { functionId: "summary" } }),',
+        '    generateText({ model: acme("acme/large-1"), prompt, telemetry: { functionId: "keywords" } }),',
+        "  ]);",
+        "}",
+        "",
+      ].join("\n"),
+    });
+    const warnings: Array<{ code: string; message: string }> = [];
+    const reporter = new Reporter("json", {
+      stdout: () => undefined,
+      stderr: (text) => {
+        for (const line of text.split("\n").filter(Boolean)) {
+          const value = JSON.parse(line) as {
+            event?: string;
+            code: string;
+            message: string;
+          };
+          if (value.event === "warning") warnings.push(value);
+        }
+      },
+    });
+
+    await runPipeline({
+      repo,
+      store: join(root, "store"),
+      through: "scan",
+      reporter,
+    });
+
+    expect(warnings.map(({ code, message }) => ({ code, message }))).toEqual([
+      {
+        code: "call_sites_collapsed",
+        message:
+          "src/retry.mjs lines 5, 7 and 8: 3 AI SDK generateText calls in retry have the same shape and no distinct literal telemetry functionId, so they are scanned as one call site. Give each call its own literal telemetry functionId.",
+      },
+    ]);
+    const sites = scan(repo, createMatcherRegistry(), "project").filter(
+      ({ callSite }) => callSite.path === "src/retry.mjs",
+    );
+    expect(sites.map(({ traceKey }) => traceKey)).toEqual([
+      undefined,
+      "summary",
+      "keywords",
+    ]);
+  }, 120_000);
 });
 
 describe("Codex rollout replay sample", () => {

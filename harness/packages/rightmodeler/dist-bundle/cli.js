@@ -25400,7 +25400,9 @@ function computeStepId(input) {
     projectId: input.projectId,
     normalizedPath: input.normalizedPath,
     enclosingSymbolPath: input.enclosingSymbolPath,
-    normalizedCallShape: input.normalizedCallShape
+    normalizedCallShape: input.normalizedCallShape,
+    // Omitted when undefined so that every existing stepId keeps its hash.
+    ...input.traceKey === void 0 ? {} : { traceKey: input.traceKey }
   });
 }
 function computeEvidenceQuestionId(input) {
@@ -34485,81 +34487,130 @@ function capabilityRequirements(candidate) {
 function message(error51) {
   return error51 instanceof Error ? error51.message : String(error51);
 }
+function identifyCandidates(candidates, { projectId: projectId3, normalizedPath }) {
+  const stepId = (candidate, traceKey) => computeStepId({
+    projectId: projectId3,
+    normalizedPath,
+    enclosingSymbolPath: candidate.enclosingSymbolPath,
+    normalizedCallShape: candidate.normalizedCallShape,
+    traceKey
+  });
+  const groups = /* @__PURE__ */ new Map();
+  for (const candidate of candidates) {
+    const key = candidateKey(candidate);
+    groups.set(key, [...groups.get(key) ?? [], candidate]);
+  }
+  const stepIds = /* @__PURE__ */ new Map();
+  const collapsed = [];
+  for (const group of groups.values()) {
+    const ordered = [
+      ...group.filter((candidate) => candidate.extension !== true),
+      ...group.filter((candidate) => candidate.extension === true)
+    ];
+    const first = ordered[0];
+    stepIds.set(first, stepId(first));
+    const kept = [first];
+    const dropped = /* @__PURE__ */ new Map();
+    for (const candidate of ordered.slice(1)) {
+      const owner = candidate.traceKey === void 0 ? first : kept.find(({ traceKey }) => traceKey === candidate.traceKey);
+      if (owner === void 0) {
+        kept.push(candidate);
+        stepIds.set(candidate, stepId(candidate, candidate.traceKey));
+      } else {
+        dropped.set(owner, [...dropped.get(owner) ?? [], candidate]);
+      }
+    }
+    for (const [owner, members] of dropped) {
+      collapsed.push({ kept: owner, dropped: members });
+    }
+  }
+  return {
+    identified: candidates.flatMap((candidate) => {
+      const id = stepIds.get(candidate);
+      return id === void 0 ? [] : [{ candidate, stepId: id }];
+    }),
+    collapsed
+  };
+}
+function scanContent(normalizedPath, content, matchers, projectId3) {
+  const normalizedContent = content.replaceAll("\r\n", "\n");
+  const searchable = maskSource(normalizedContent, normalizedPath);
+  const contentHash = createHash4("sha256").update(normalizedContent).digest("hex");
+  const skipped = [];
+  const candidates = [];
+  for (const matcher of matchers) {
+    if (!matchesFilePatterns(normalizedPath, matcher.filePatterns))
+      continue;
+    try {
+      candidates.push(...matcher.match(normalizedContent, normalizedPath, searchable));
+    } catch (error51) {
+      skipped.push({
+        path: normalizedPath,
+        matcherSlug: matcher.slug,
+        reason: message(error51)
+      });
+    }
+  }
+  const { identified, collapsed } = identifyCandidates(candidates, {
+    projectId: projectId3,
+    normalizedPath
+  });
+  const records = identified.map(({ candidate, stepId }) => stepRecordSchema.parse({
+    stepId,
+    callSite: {
+      path: normalizedPath,
+      line: candidate.line,
+      matcherSlug: candidate.slug
+    },
+    family: candidate.slug,
+    replayMode: "single_shot",
+    prefixProvenance: "unknown",
+    riskTier: "normal",
+    capabilityRequirements: capabilityRequirements(candidate),
+    evaluatorLadder: [],
+    currentModel: candidate.modelId ?? null,
+    ...candidate.traceKey === void 0 ? {} : { traceKey: candidate.traceKey },
+    observedCostUsd: 0,
+    downstreamStepIds: [],
+    candidates: [],
+    analysisHistory: [],
+    status: "pending",
+    contentHash
+  }));
+  return {
+    records,
+    skipped,
+    collapsed: collapsed.map((group) => ({ path: normalizedPath, ...group }))
+  };
+}
 function scanRepository(rootDir, registry2, projectId3) {
   const absoluteRoot = resolve4(rootDir);
   const records = [];
   const skipped = [];
+  const collapsed = [];
   const matchers = registry2.getAll();
   for (const absolutePath of sourceFiles(absoluteRoot)) {
     const normalizedPath = relative3(absoluteRoot, absolutePath).split(sep3).join("/");
-    const fileMatchers = matchers.filter((matcher) => matchesFilePatterns(normalizedPath, matcher.filePatterns));
-    if (fileMatchers.length === 0)
+    if (!matchers.some((matcher) => matchesFilePatterns(normalizedPath, matcher.filePatterns))) {
       continue;
+    }
     let content;
     try {
-      content = readFileSync4(absolutePath, "utf8").replaceAll("\r\n", "\n");
+      content = readFileSync4(absolutePath, "utf8");
     } catch (error51) {
       skipped.push({ path: normalizedPath, reason: message(error51) });
       continue;
     }
-    const searchable = maskSource(content, normalizedPath);
-    const contentHash = createHash4("sha256").update(content).digest("hex");
-    const seen = /* @__PURE__ */ new Set();
-    for (const matcher of fileMatchers) {
-      let candidates;
-      try {
-        candidates = matcher.match(content, normalizedPath, searchable);
-      } catch (error51) {
-        skipped.push({
-          path: normalizedPath,
-          matcherSlug: matcher.slug,
-          reason: message(error51)
-        });
-        continue;
-      }
-      for (const candidate of candidates) {
-        const key = candidateKey(candidate);
-        if (seen.has(key))
-          continue;
-        seen.add(key);
-        const stepId = computeStepId({
-          projectId: projectId3,
-          normalizedPath,
-          enclosingSymbolPath: candidate.enclosingSymbolPath,
-          normalizedCallShape: candidate.normalizedCallShape
-        });
-        records.push(stepRecordSchema.parse({
-          stepId,
-          callSite: {
-            path: normalizedPath,
-            line: candidate.line,
-            matcherSlug: candidate.slug
-          },
-          family: candidate.slug,
-          replayMode: "single_shot",
-          prefixProvenance: "unknown",
-          riskTier: "normal",
-          capabilityRequirements: capabilityRequirements(candidate),
-          evaluatorLadder: [],
-          currentModel: candidate.modelId ?? null,
-          ...candidate.traceKey === void 0 ? {} : { traceKey: candidate.traceKey },
-          observedCostUsd: 0,
-          downstreamStepIds: [],
-          candidates: [],
-          analysisHistory: [],
-          status: "pending",
-          contentHash
-        }));
-      }
-    }
+    const result2 = scanContent(normalizedPath, content, matchers, projectId3);
+    records.push(...result2.records);
+    skipped.push(...result2.skipped);
+    collapsed.push(...result2.collapsed);
   }
   return {
     records: records.sort((left, right) => left.callSite.path.localeCompare(right.callSite.path) || left.callSite.line - right.callSite.line || left.callSite.matcherSlug.localeCompare(right.callSite.matcherSlug)),
-    skipped
+    skipped,
+    collapsed
   };
-}
-function scan(rootDir, registry2, projectId3) {
-  return scanRepository(rootDir, registry2, projectId3).records;
 }
 
 // ../scanner/dist/index.js
@@ -40191,15 +40242,11 @@ function freshCandidate(content, path, stepRecord, projectId3) {
   );
   if (matcher === void 0) return null;
   const normalizedContent = content.replaceAll("\r\n", "\n");
-  const candidates = matcher.match(normalizedContent, path).filter(
-    (candidate) => computeStepId({
-      projectId: projectId3,
-      normalizedPath: path,
-      enclosingSymbolPath: candidate.enclosingSymbolPath,
-      normalizedCallShape: candidate.normalizedCallShape
-    }) === stepRecord.stepId
-  );
-  return candidates.length === 1 ? candidates[0] : null;
+  const candidates = identifyCandidates(
+    matcher.match(normalizedContent, path),
+    { projectId: projectId3, normalizedPath: path }
+  ).identified.filter(({ stepId }) => stepId === stepRecord.stepId);
+  return candidates.length === 1 ? candidates[0].candidate : null;
 }
 function buildSwapDiff({
   repoDir,
@@ -46105,7 +46152,7 @@ var DEFAULT_QUALITY_FLOOR = 0.85;
 var AVAILABILITY_FLOOR = 0.7;
 var GATE_POLICY_BASE_VERSION = "phase-a-v3";
 var REPLAY_PROMPT_REVISION = "replay-prompt-v1";
-var SCAN_REVISION = "scan-trace-key-v1";
+var SCAN_REVISION = "scan-call-sites-v2";
 var TRACE_BINDING_REVISION = "sendable-cases-v1";
 var TRACE_READER_REVISION = "gateway-exclusions-v1";
 var API_KEY_ENV_DEFAULT = "RIGHTMODELER_API_KEY";
@@ -47951,11 +47998,19 @@ async function executeStage(stage, context2, inputDigestValue, runId) {
 }
 async function executeScan(context2, inputDigestValue) {
   const revision = await repositoryRevision(context2.repo);
-  const records = scan(
+  const { records, collapsed } = scanRepository(
     context2.repo,
     createMatcherRegistry(context2.matchers ?? []),
     context2.projectId
   );
+  for (const { path, kept, dropped } of collapsed) {
+    const lines = [kept, ...dropped].map(({ line }) => line).sort((left, right) => left - right);
+    const listed = `${lines.slice(0, -1).join(", ")} and ${lines.at(-1)}`;
+    context2.reporter.warning(
+      "call_sites_collapsed",
+      `${path} lines ${listed}: ${lines.length} ${kept.label} calls in ${kept.enclosingSymbolPath} have the same shape and no distinct literal telemetry functionId, so they are scanned as one call site. Give each call its own literal telemetry functionId.`
+    );
+  }
   const coverage = evaluateCoverage({
     stepRecords: records,
     fileUniverse: (await contextRepositoryFiles(context2)).map(

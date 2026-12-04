@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { computeStepId, type StepRecord } from "@rightmodeler/core";
+import type { StepRecord } from "@rightmodeler/core";
 import {
   createMatcherRegistry,
+  identifyCandidates,
   type CandidateMatch,
 } from "@rightmodeler/scanner";
 
@@ -420,16 +421,11 @@ function freshCandidate(
   );
   if (matcher === undefined) return null;
   const normalizedContent = content.replaceAll("\r\n", "\n");
-  const candidates = matcher.match(normalizedContent, path).filter(
-    (candidate) =>
-      computeStepId({
-        projectId,
-        normalizedPath: path,
-        enclosingSymbolPath: candidate.enclosingSymbolPath,
-        normalizedCallShape: candidate.normalizedCallShape,
-      }) === stepRecord.stepId,
-  );
-  return candidates.length === 1 ? candidates[0]! : null;
+  const candidates = identifyCandidates(
+    matcher.match(normalizedContent, path),
+    { projectId, normalizedPath: path },
+  ).identified.filter(({ stepId }) => stepId === stepRecord.stepId);
+  return candidates.length === 1 ? candidates[0]!.candidate : null;
 }
 
 export function buildSwapDiff({

@@ -266,6 +266,40 @@ describe("buildSwapDiff", () => {
     ).toEqual([{ path: "src/same-line.ts", reason: "stale_location" }]);
   });
 
+  it("edits the second of two same-shape calls that distinct functionIds tell apart", async () => {
+    const root = await copyFixture();
+    await writeFile(
+      join(root, "src/keyed.ts"),
+      [
+        'import { generateText } from "ai";',
+        "export async function enrich(prompt: string) {",
+        "  return Promise.all([",
+        '    generateText({ model: "acme/large-1", prompt, telemetry: { functionId: "summary" } }),',
+        '    generateText({ model: "acme/large-1", prompt, telemetry: { functionId: "keywords" } }),',
+        "  ]);",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const stepRecord = scan(root, createMatcherRegistry(), "project").find(
+      ({ callSite, traceKey }) =>
+        callSite.path === "src/keyed.ts" && traceKey === "keywords",
+    )!;
+
+    const file = successful(
+      buildSwapDiff({
+        repoDir: root,
+        projectId: "project",
+        swaps: [
+          { stepRecord, fromModel: "acme/large-1", toModel: "acme/small-1" },
+        ],
+      })[0],
+    );
+    expect(file.after).toContain(
+      '    generateText({ model: "acme/large-1", prompt, telemetry: { functionId: "summary" } }),\n    generateText({ model: "acme/small-1", prompt, telemetry: { functionId: "keywords" } }),',
+    );
+  });
+
   it("supports a quoted model key", async () => {
     const root = await copyFixture();
     const path = join(root, "src/quoted-key.ts");

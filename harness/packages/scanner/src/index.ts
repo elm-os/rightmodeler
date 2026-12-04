@@ -18,7 +18,7 @@ export {
   AMBIGUOUS_TRACE_KEY_REASON,
   reconcile,
 } from "./reconcile.js";
-export { scan, scanRepository } from "./scan.js";
+export { identifyCandidates, scan, scanRepository } from "./scan.js";
 export type { CandidateMatch, Matcher } from "./types.js";
 
 import { MatcherRegistry } from "./matcher-registry.js";
