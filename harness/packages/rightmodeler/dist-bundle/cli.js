@@ -42088,6 +42088,7 @@ async function applySwaps({
 }
 
 // src/estimate.ts
+var PREFERENCE_BASIS = " Judge preference calls for candidates that cost more than the recorded model are priced at two calls per replayed case, as if every answer differed.";
 function estimateReplayCost(input) {
   const stepsById = new Map(input.steps.map((step) => [step.stepId, step]));
   const candidatesByStep = new Map(
@@ -42099,6 +42100,10 @@ function estimateReplayCost(input) {
   let shortlistCostUsd = 0;
   let shortlistExecutions = 0;
   let judgeCostUsd = 0;
+  let preferenceCostUsd = 0;
+  let preferenceCalls = 0;
+  const costsMore = (stepId, candidateId3) => input.pricier.get(stepsById.get(stepId)?.family ?? "")?.has(candidateId3) ?? false;
+  const asksPreference = (stepId, candidateId3) => input.judge !== void 0 && costsMore(stepId, candidateId3);
   for (const replayCase of input.cases) {
     requireStep(stepsById, replayCase.stepId);
     if (replayCase.corpusSplit !== "shortlist") continue;
@@ -42107,6 +42112,10 @@ function estimateReplayCost(input) {
       shortlistExecutions += 1;
       if (input.judge !== void 0) {
         judgeCostUsd += 2 * judgeCallCost(replayCase, input.judge(replayCase.stepId, candidate));
+      }
+      if (asksPreference(replayCase.stepId, candidate.id)) {
+        preferenceCostUsd += 2 * judgeCallCost(replayCase, input.judge(replayCase.stepId, candidate));
+        preferenceCalls += 2;
       }
     }
   }
@@ -42125,10 +42134,13 @@ function estimateReplayCost(input) {
       )
     ].sort(compareText);
     let maximumFamily;
+    let maximumPreference;
     for (const candidateId3 of candidateIds) {
       let candidateCost = 0;
       let candidateExecutions = 0;
       let candidateJudgeCost = 0;
+      let candidatePreferenceCost = 0;
+      let candidatePreferenceCalls = 0;
       for (const replayCase of input.cases) {
         if (replayCase.corpusSplit !== "holdout" || !familyStepIds.has(replayCase.stepId)) {
           continue;
@@ -42145,6 +42157,19 @@ function estimateReplayCost(input) {
             input.judge(replayCase.stepId, candidate)
           );
         }
+        if (asksPreference(replayCase.stepId, candidateId3)) {
+          candidatePreferenceCost += 2 * judgeCallCost(
+            replayCase,
+            input.judge(replayCase.stepId, candidate)
+          );
+          candidatePreferenceCalls += 2;
+        }
+      }
+      if (candidatePreferenceCalls > 0 && (maximumPreference === void 0 || candidatePreferenceCost > maximumPreference.cost)) {
+        maximumPreference = {
+          cost: candidatePreferenceCost,
+          calls: candidatePreferenceCalls
+        };
       }
       if (maximumFamily === void 0 || candidateCost > maximumFamily.cost) {
         maximumFamily = {
@@ -42157,14 +42182,19 @@ function estimateReplayCost(input) {
     holdoutCostUsd += maximumFamily?.cost ?? 0;
     holdoutExecutions += maximumFamily?.executions ?? 0;
     judgeCostUsd += maximumFamily?.judgeCost ?? 0;
+    preferenceCostUsd += maximumPreference?.cost ?? 0;
+    preferenceCalls += maximumPreference?.calls ?? 0;
   }
   const judgeCalls = input.judge === void 0 ? 0 : 2 * (shortlistExecutions + holdoutExecutions);
   return {
-    projectedCostUsd: shortlistCostUsd + holdoutCostUsd + judgeCostUsd,
+    projectedCostUsd: shortlistCostUsd + holdoutCostUsd + judgeCostUsd + preferenceCostUsd,
     shortlistCostUsd,
     holdoutCostUsd,
     judgeCostUsd,
     judgeCalls,
+    // Left out when no candidate costs more, so such an estimate reads as
+    // before.
+    ...preferenceCalls === 0 ? {} : { preferenceCostUsd, preferenceCalls },
     candidateExecutions: shortlistExecutions + holdoutExecutions,
     corpusCases: input.cases.length,
     shortlistCases: input.cases.filter(
@@ -42173,7 +42203,7 @@ function estimateReplayCost(input) {
     holdoutCases: input.cases.filter(
       ({ corpusSplit }) => corpusSplit === "holdout"
     ).length,
-    basis: "Worst-case candidate reservation from corpus token bounds and current provider catalog pricing; holdout uses the most expensive possible family winner. Judge calls are priced at two calls per replayed cell.",
+    basis: `Worst-case candidate reservation from corpus token bounds and current provider catalog pricing; holdout uses the most expensive possible family winner. Judge calls are priced at two calls per replayed cell.${preferenceCalls === 0 ? "" : PREFERENCE_BASIS}`,
     exclusions: [
       "External evaluator charges, which are not present in the provider catalog."
     ],
@@ -42184,13 +42214,17 @@ function estimateReplayCost(input) {
         resolvedCurrentModelId,
         droppedByReleaseWindow,
         namedCandidatesLeftOut
-      }) => ({
-        stepId,
-        candidateIds: candidates.map(({ id }) => id),
-        ...resolvedCurrentModelId === void 0 ? {} : { resolvedCurrentModelId },
-        droppedByReleaseWindow,
-        ...namedCandidatesLeftOut === void 0 ? {} : { namedCandidatesLeftOut }
-      })
+      }) => {
+        const costsMoreCandidateIds = candidates.filter(({ id }) => costsMore(stepId, id)).map(({ id }) => id);
+        return {
+          stepId,
+          candidateIds: candidates.map(({ id }) => id),
+          ...resolvedCurrentModelId === void 0 ? {} : { resolvedCurrentModelId },
+          droppedByReleaseWindow,
+          ...namedCandidatesLeftOut === void 0 ? {} : { namedCandidatesLeftOut },
+          ...costsMoreCandidateIds.length === 0 ? {} : { costsMoreCandidateIds }
+        };
+      }
     )
   };
 }
@@ -47128,15 +47162,20 @@ async function estimateReplay(options) {
     judges.set(key, selected);
     return selected;
   };
+  const estimate = estimateReplayCost({
+    steps: plan.steps,
+    cases: plan.cases,
+    candidates,
+    judge,
+    pricier: pricierCandidatesByFamily(
+      plan,
+      withCurrentPricing(plan, known, candidates)
+    )
+  });
   return {
-    ...estimateReplayCost({
-      steps: plan.steps,
-      cases: plan.cases,
-      candidates,
-      judge
-    }),
+    ...estimate,
     ...usesPlanRoute(context2) ? {
-      basis: `List-price equivalents from the price list ${context2.catalogReference ?? DEFAULT_PLAN_PRICE_LIST} for calls made through a plan you are signed in to (charged to that plan's usage allowance, not billed in dollars), and current provider catalog pricing for any API route. Worst-case candidate reservation from corpus token bounds; holdout uses the most expensive possible family winner. Judge calls are priced at two calls per replayed cell. A plan route sets no output cap, so actual use can exceed this figure.`
+      basis: `List-price equivalents from the price list ${context2.catalogReference ?? DEFAULT_PLAN_PRICE_LIST} for calls made through a plan you are signed in to (charged to that plan's usage allowance, not billed in dollars), and current provider catalog pricing for any API route. Worst-case candidate reservation from corpus token bounds; holdout uses the most expensive possible family winner. Judge calls are priced at two calls per replayed cell. A plan route sets no output cap, so actual use can exceed this figure.${estimate.preferenceCalls === void 0 ? "" : PREFERENCE_BASIS}`
     } : {},
     policy: context2.release.effective,
     releaseWindow: window ?? null,
@@ -49326,15 +49365,7 @@ async function executeReplay(context2, inputDigestValue, runId) {
     candidates,
     known
   );
-  const currentPricingByStepId = new Map(
-    plan.steps.map((step) => {
-      const resolution = resolveCurrentModel(known, step.currentModel);
-      return [
-        step.stepId,
-        resolution.kind === "exact" || resolution.kind === "resolved" ? resolution.model.pricing : void 0
-      ];
-    })
-  );
+  const storedCandidates = withCurrentPricing(plan, known, candidates);
   let externalEvaluator;
   let evaluatorIdentity;
   if (context2.evaluator !== void 0) {
@@ -49379,13 +49410,6 @@ async function executeReplay(context2, inputDigestValue, runId) {
     warning: (code, message2) => context2.reporter.warning(code, message2),
     providerId: routes.judge.provider.providerId,
     chat: judgeChat(routes.judge.provider, judgeCatalog)
-  });
-  const storedCandidates = candidates.map((assignment) => {
-    const pricing = currentPricingByStepId.get(assignment.stepId);
-    return {
-      ...assignment,
-      ...pricing === void 0 ? {} : { currentPricing: pricing }
-    };
   });
   let completed = 0;
   let skipped = 0;
@@ -49475,25 +49499,7 @@ async function executeReplay(context2, inputDigestValue, runId) {
     }
   };
   const runPreferences = async () => {
-    const pricierByFamily = new Map(
-      Object.keys(plan.sampleSizes).map((familyId) => {
-        const ids = new Set(
-          plan.steps.filter((step) => step.family === familyId).flatMap(
-            ({ stepId }) => candidates.find((assignment) => assignment.stepId === stepId)?.candidates ?? []
-          ).map(({ id }) => id)
-        );
-        return [
-          familyId,
-          new Set(
-            [...ids].filter(
-              (id) => reportOnlyFor(
-                familyListPricing(plan, storedCandidates, familyId, id)
-              ) !== void 0
-            )
-          )
-        ];
-      })
-    );
+    const pricierByFamily = pricierCandidatesByFamily(plan, storedCandidates);
     const groups = /* @__PURE__ */ new Map();
     for (const { stepId, candidates: stepCandidates } of candidates) {
       const familyId = plan.steps.find(
@@ -49898,6 +49904,37 @@ function reportOnlyFor(pricing) {
     candidateId: pricing.candidateId,
     ...prices
   };
+}
+function withCurrentPricing(plan, known, candidates) {
+  return candidates.map((assignment) => {
+    const step = plan.steps.find(({ stepId }) => stepId === assignment.stepId);
+    const resolution = step === void 0 ? void 0 : resolveCurrentModel(known, step.currentModel);
+    return {
+      ...assignment,
+      ...resolution?.kind === "exact" || resolution?.kind === "resolved" ? { currentPricing: resolution.model.pricing } : {}
+    };
+  });
+}
+function pricierCandidatesByFamily(plan, candidates) {
+  return new Map(
+    Object.keys(plan.sampleSizes).map((familyId) => {
+      const ids = new Set(
+        plan.steps.filter((step) => step.family === familyId).flatMap(
+          ({ stepId }) => candidates.find((assignment) => assignment.stepId === stepId)?.candidates ?? []
+        ).map(({ id }) => id)
+      );
+      return [
+        familyId,
+        new Set(
+          [...ids].filter(
+            (id) => reportOnlyFor(
+              familyListPricing(plan, candidates, familyId, id)
+            ) !== void 0
+          )
+        )
+      ];
+    })
+  );
 }
 function familyCandidates(plan, candidates, familyId) {
   const familyStepIds = new Set(
@@ -51465,6 +51502,20 @@ async function buildReport(context2, ledger) {
     auditWorksheetSchema
   );
   const codeContext = await reportCodeContext(context2);
+  const receipts = familyReceipts(
+    ledger,
+    plan,
+    replay,
+    replayedCorpus,
+    verdicts
+  );
+  const candidates = reportCandidates(
+    decisionOutput.families,
+    plan,
+    replay.candidates,
+    receipts,
+    context2.release.gate.passFraction
+  );
   return {
     verdicts,
     families: decisionOutput.families,
@@ -51513,13 +51564,14 @@ async function buildReport(context2, ledger) {
       )
     ],
     candidateErrors: candidateErrorReport(ledger, plan, replay),
-    receipts: familyReceipts(ledger, plan, replay, replayedCorpus, verdicts),
+    receipts,
     blockedFamilies: decisionOutput.families.flatMap((family) => {
       const blocked = blockedFamilyDiagnosis(family, aggregationFacts);
       return blocked === void 0 ? [] : [blocked];
     }),
     apply: lifecycleReport(ledger.lifecycleEvents),
-    ...codeContext === void 0 ? {} : { codeContext }
+    ...codeContext === void 0 ? {} : { codeContext },
+    ...candidates === void 0 ? {} : { candidates }
   };
 }
 function renderReport(report) {
@@ -51612,6 +51664,7 @@ function renderReport(report) {
       (receipt2) => `| ${receipt2.familyId} | ${formatUsdPerCase(receipt2.incumbentCostPerCaseUsd)} | ${formatUsdPerCase(receipt2.winnerCostPerCaseUsd)} | ${formatDeltaPct(receipt2.costDeltaPct)} | ${formatLatencyMs(receipt2.winnerLatencyP50Ms)} |`
     ),
     "",
+    ...report.candidates === void 0 ? [] : candidateSections(report.families, report.candidates),
     "## Spend",
     "",
     `Total: $${report.spend.totalCostUsd.toFixed(8)} across ${report.spend.events} events.`,
@@ -51647,6 +51700,139 @@ function renderReport(report) {
   if (report.codeContext !== void 0)
     lines.push(...renderCodeContext(report.codeContext), "");
   return lines.join("\n");
+}
+function reportCandidates(families, plan, candidates, receipts, passFraction) {
+  const costsMore = costsMoreRows(families, plan, candidates, receipts);
+  return costsMore.length === 0 && families.every(({ screening }) => screening === void 0) ? void 0 : { passFraction, costsMore };
+}
+function costsMoreRows(families, plan, candidates, receipts) {
+  return families.flatMap((family) => {
+    const recordedModels = [
+      ...new Set(
+        plan.steps.filter((step) => step.family === family.familyId).flatMap(
+          ({ stepId, currentModel }) => candidates.find((assignment) => assignment.stepId === stepId)?.resolvedCurrentModelId ?? currentModel ?? []
+        )
+      )
+    ].sort(compareText);
+    const row2 = (candidateId3, decision, split, preference, measured) => {
+      const prices = reportOnlyFor(
+        familyListPricing(plan, candidates, family.familyId, candidateId3)
+      );
+      return prices === void 0 ? [] : [
+        {
+          familyId: family.familyId,
+          candidateId: candidateId3,
+          recordedModels,
+          decision,
+          split,
+          candidateUsdPerMillion: prices.candidateUsdPerMillion,
+          recordedUsdPerMillion: prices.recordedUsdPerMillion,
+          candidateCostPerCaseUsd: measured?.winnerCostPerCaseUsd ?? null,
+          recordedCostPerCaseUsd: measured?.incumbentCostPerCaseUsd ?? null,
+          ...preference === void 0 ? {} : { preference }
+        }
+      ];
+    };
+    const winner = family.preference !== void 0 && (family.selection.status === "selected" || family.selection.status === "holdout_failed") ? family.selection.confirmedCandidateId : void 0;
+    return [
+      ...winner === void 0 ? [] : row2(
+        winner,
+        family.decisionDisplay,
+        "holdout",
+        family.preference,
+        receipts.find(({ familyId }) => familyId === family.familyId)
+      ),
+      ...(family.screening ?? []).filter(
+        ({ candidateId: candidateId3, costsMore }) => costsMore && candidateId3 !== winner
+      ).flatMap(
+        (screened) => row2(
+          screened.candidateId,
+          screeningOutcome(screened.outcome, family.decisionDisplay),
+          "shortlist",
+          screened.preference,
+          void 0
+        )
+      )
+    ];
+  });
+}
+function candidateSections(families, candidates) {
+  const screened = families.flatMap(
+    (family) => family.screening === void 0 ? [] : [{ family, rows: family.screening }]
+  );
+  const counts = [...new Set(screened.map(({ rows }) => rows.length))];
+  const adjustment = counts.length === 1 ? `${counts[0]} candidate${counts[0] === 1 ? "" : "s"}` : `the number of candidates in the family (${screened.map(({ family, rows }) => `${family.familyId}: ${rows.length}`).join("; ")})`;
+  return [
+    ...screened.length === 0 ? [] : [
+      "## Candidate screening (shortlist half)",
+      "",
+      `Screening results, not release gates. Each candidate's agreement on the shortlist half must reach ${candidates.passFraction} to stay in the running. Only the cheapest candidate by list price that passes goes on to the held-out half, where the release gates apply with a lower bound adjusted for ${adjustment}. A candidate that passed the screen but was not sent to the held-out half has no release verdict; name it alone with --candidate to get one.`,
+      "",
+      "| Family | Candidate | List price (USD per million tokens) | Agreement | Screen | Outcome | Judge preference on differing cases |",
+      "| --- | --- | --- | --- | --- | --- | --- |",
+      ...screened.flatMap(
+        ({ family, rows }) => rows.map(
+          (row2) => `| ${family.familyId} | ${row2.candidateId} | ${row2.usdPerMillion ?? "n/a"} | ${row2.passes}/${row2.trials} (${formatRate2(row2.trials === 0 ? 0 : row2.passes / row2.trials)}) | ${row2.passedScreen ? "pass" : "fail"} | ${screeningOutcome(row2.outcome, family.decisionDisplay)} | ${row2.costsMore && row2.preference !== void 0 ? formatPreferenceCell(row2.preference) : "not asked: does not cost more"} |`
+        )
+      ),
+      ""
+    ],
+    ...candidates.costsMore.length === 0 ? [] : [
+      "## Candidates that cost more than the recorded model",
+      "",
+      "Report only. These candidates have a higher list price than the recorded model, so rightmodeler replays, judges and reports them but does not open a pull request for them, and apply refuses with candidate_costs_more. To make the change, edit the model identifier by hand. The judge preference is the judge's opinion: on each case where the candidate's answer was not judged equivalent to the accepted output, a judge from another vendor was shown the request and both answers under neutral labels, in both orders, and asked which serves the request better. It is asked only on those cases, so it says nothing about the rest. It is not ground truth and not a release gate.",
+      "",
+      "| Family | Candidate | Recorded model | Decision | List price, candidate vs recorded | Measured $/case, candidate vs recorded | Judge | Judge preference on differing cases (held-out half) |",
+      "| --- | --- | --- | --- | --- | --- | --- | --- |",
+      ...candidates.costsMore.map(
+        (row2) => `| ${row2.familyId} | ${row2.candidateId} | ${row2.recordedModels.join(", ")} | ${row2.decision} | ${row2.candidateUsdPerMillion} vs ${row2.recordedUsdPerMillion} USD per million tokens | ${formatUsdPerCase(row2.candidateCostPerCaseUsd)} vs ${formatUsdPerCase(row2.recordedCostPerCaseUsd)} | ${preferenceJudges(row2.preference)} | ${row2.split === "holdout" ? preferenceCell(row2.preference) : `not run on the held-out half; shortlist half: ${preferenceCell(row2.preference)}`} |`
+      ),
+      "",
+      ...candidates.costsMore.map(
+        (row2) => `- ${row2.familyId}, ${row2.candidateId} (${row2.split === "holdout" ? "held-out" : "shortlist"} half): ${preferenceCases(row2.preference)}`
+      ),
+      ""
+    ]
+  ];
+}
+function screeningOutcome(outcome, decisionDisplay) {
+  return outcome === "winner" ? `winner on held-out cases: ${decisionDisplay}` : outcome === "not_sent_to_holdout" ? "passed; not sent to the held-out half: a cheaper candidate passed" : "screened out";
+}
+var PREFERENCE_NOT_MEASURED = "not measured: an external evaluator grades this run";
+function formatPreferenceCell(readout) {
+  if (readout.status === "not_measured") return PREFERENCE_NOT_MEASURED;
+  if (readout.asked === 0) return "no differing cases";
+  const decisive = readout.candidate + readout.accepted;
+  const interval = readout.interval;
+  return [
+    `prefers candidate ${readout.candidate} of ${readout.asked} (accepted ${readout.accepted}, no preference ${readout.noPreference}, changed with order ${readout.inconsistent})`,
+    readout.unanswered > 0 ? `, unanswered ${readout.unanswered}` : "",
+    interval === void 0 ? "; too few decisive cases to indicate a preference" : `; ${readout.candidate} of ${decisive} decisive, 95% Wilson ${interval.lower.toFixed(2)} to ${interval.upper.toFixed(2)}${interval.lower <= 0.5 && interval.upper >= 0.5 ? ", consistent with no preference" : ""}`,
+    readout.candidate > 0 ? `; candidate answer longer in ${readout.candidateLongerWhenPreferred} of the ${readout.candidate}` : ""
+  ].join("");
+}
+function preferenceCell(readout) {
+  return readout === void 0 ? "" : formatPreferenceCell(readout);
+}
+function preferenceJudges(readout) {
+  if (readout === void 0) return "";
+  if (readout.status === "not_measured") return "external evaluator";
+  return readout.judgeModels.length === 0 ? "none" : readout.judgeModels.join(", ");
+}
+function preferenceCases(readout) {
+  if (readout === void 0) return "";
+  if (readout.status === "not_measured") return PREFERENCE_NOT_MEASURED;
+  if (readout.cases.length === 0) return "no differing cases";
+  return [
+    ["candidate", "prefers candidate"],
+    ["accepted", "accepted"],
+    ["no_preference", "no preference"],
+    ["inconsistent", "changed with order"],
+    ["unanswered", "unanswered"]
+  ].flatMap(([outcome, label2]) => {
+    const ids = readout.cases.filter((item) => item.outcome === outcome).map(({ caseId }) => caseId);
+    return ids.length === 0 ? [] : [`${label2} ${ids.join(", ")}`];
+  }).join("; ");
 }
 function modelRoutesSection(routes) {
   const cost = (plan) => routes.filter(({ provider }) => isPlanRouteKind(provider) === plan).reduce((total, { costUsd }) => roundUsd(total + costUsd), 0);

@@ -8,10 +8,17 @@ import type {
 import { PREFERENCE_RUBRIC_VERSION } from "@rightmodeler/kernel";
 import { describe, expect, it } from "vitest";
 
-import { familyOutcomesFromLedger, releasePolicy } from "./pipeline.js";
+import {
+  candidateSections,
+  familyOutcomesFromLedger,
+  formatPreferenceCell,
+  releasePolicy,
+  reportCandidates,
+} from "./pipeline.js";
 
 type Plan = Parameters<typeof familyOutcomesFromLedger>[1];
 type Replay = Parameters<typeof familyOutcomesFromLedger>[2];
+type PreferenceReadout = Parameters<typeof formatPreferenceCell>[0];
 
 const policy = releasePolicy(undefined).gate;
 const familyId = "fam";
@@ -650,5 +657,413 @@ describe("judge preference readout", () => {
         }),
       },
     ]);
+  });
+});
+
+describe("judge preference report sections", () => {
+  const screeningCaption = (adjustment: string) =>
+    `Screening results, not release gates. Each candidate's agreement on the shortlist half must reach 0.75 to stay in the running. Only the cheapest candidate by list price that passes goes on to the held-out half, where the release gates apply with a lower bound adjusted for ${adjustment}. A candidate that passed the screen but was not sent to the held-out half has no release verdict; name it alone with --candidate to get one.`;
+  const costsMoreCaption =
+    "Report only. These candidates have a higher list price than the recorded model, so rightmodeler replays, judges and reports them but does not open a pull request for them, and apply refuses with candidate_costs_more. To make the change, edit the model identifier by hand. The judge preference is the judge's opinion: on each case where the candidate's answer was not judged equivalent to the accepted output, a judge from another vendor was shown the request and both answers under neutral labels, in both orders, and asked which serves the request better. It is asked only on those cases, so it says nothing about the rest. It is not ground truth and not a release gate.";
+  const screeningHeader = [
+    "| Family | Candidate | List price (USD per million tokens) | Agreement | Screen | Outcome | Judge preference on differing cases |",
+    "| --- | --- | --- | --- | --- | --- | --- |",
+  ];
+  const costsMoreHeader = [
+    "| Family | Candidate | Recorded model | Decision | List price, candidate vs recorded | Measured $/case, candidate vs recorded | Judge | Judge preference on differing cases (held-out half) |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- |",
+  ];
+  const receipt = {
+    familyId,
+    winnerCostPerCaseUsd: 0.000_002,
+    incumbentCostPerCaseUsd: 0.000_001,
+    costDeltaPct: 100,
+    winnerLatencyP50Ms: null,
+  };
+  const measuredReadout = (
+    counts: Partial<Extract<PreferenceReadout, { status: "measured" }>>,
+  ): PreferenceReadout => ({
+    status: "measured",
+    split: "holdout",
+    judgeModels: ["gamma/judge"],
+    asked: 0,
+    candidate: 0,
+    accepted: 0,
+    noPreference: 0,
+    inconsistent: 0,
+    unanswered: 0,
+    candidateLongerWhenPreferred: 0,
+    cases: [],
+    ...counts,
+  });
+
+  // The held-out cases h00..h(n-1) differ, with the given preference states.
+  function heldOutDiffering(states: readonly PreferenceState[]): Ledger {
+    const differing = new Set(
+      states.map((_, index) => `h${String(index).padStart(2, "0")}`),
+    );
+    const executions = cases.map(({ caseId }, index) =>
+      execution(caseId, {
+        output: index % 2 === 0 ? "a much longer candidate answer" : "short",
+      }),
+    );
+    return ledger({
+      executions,
+      assessments: executions.map(({ executionId, caseId }) =>
+        gate(executionId, !differing.has(caseId)),
+      ),
+      preferences: states.flatMap((state, index) =>
+        state === "absent"
+          ? []
+          : [
+              preference(
+                execution(`h${String(index).padStart(2, "0")}`).executionId,
+                state,
+              ),
+            ],
+      ),
+    });
+  }
+
+  it("formats the preference cell for every branch", () => {
+    expect(
+      formatPreferenceCell({
+        status: "not_measured",
+        reason: "external_evaluator",
+      }),
+    ).toBe("not measured: an external evaluator grades this run");
+    expect(formatPreferenceCell(measuredReadout({}))).toBe(
+      "no differing cases",
+    );
+    // Too few decisive cases, nothing unanswered, a preferred candidate.
+    expect(
+      formatPreferenceCell(
+        measuredReadout({
+          asked: 5,
+          candidate: 3,
+          accepted: 2,
+          candidateLongerWhenPreferred: 2,
+        }),
+      ),
+    ).toBe(
+      "prefers candidate 3 of 5 (accepted 2, no preference 0, changed with order 0); too few decisive cases to indicate a preference; candidate answer longer in 2 of the 3",
+    );
+    // No preferred candidate: no length clause.
+    expect(
+      formatPreferenceCell(
+        measuredReadout({
+          asked: 3,
+          accepted: 1,
+          noPreference: 1,
+          inconsistent: 1,
+        }),
+      ),
+    ).toBe(
+      "prefers candidate 0 of 3 (accepted 1, no preference 1, changed with order 1); too few decisive cases to indicate a preference",
+    );
+    // Unanswered cases follow the parenthesis.
+    expect(
+      formatPreferenceCell(
+        measuredReadout({ asked: 4, candidate: 1, unanswered: 3 }),
+      ),
+    ).toBe(
+      "prefers candidate 1 of 4 (accepted 0, no preference 0, changed with order 0), unanswered 3; too few decisive cases to indicate a preference; candidate answer longer in 0 of the 1",
+    );
+    // An interval whose bound sits on 0.5 contains it.
+    expect(
+      formatPreferenceCell(
+        measuredReadout({
+          asked: 6,
+          candidate: 4,
+          accepted: 2,
+          candidateLongerWhenPreferred: 4,
+          interval: { lower: 0.5, upper: 0.9 },
+        }),
+      ),
+    ).toBe(
+      "prefers candidate 4 of 6 (accepted 2, no preference 0, changed with order 0); 4 of 6 decisive, 95% Wilson 0.50 to 0.90, consistent with no preference; candidate answer longer in 4 of the 4",
+    );
+  });
+
+  it("formats the cell from real readouts with and without a preference the interval rules out", async () => {
+    const mixed = await familyOutcomesFromLedger(
+      heldOutDiffering([
+        "candidate",
+        "candidate",
+        "candidate",
+        "candidate",
+        "candidate",
+        "accepted",
+        "no_preference",
+        "inconsistent",
+        "old_rubric",
+        "absent",
+      ]),
+      plan(false),
+      replay("pricier"),
+      ceilings,
+      policy,
+    );
+    expect(formatPreferenceCell(mixed.families[0]!.preference!)).toBe(
+      "prefers candidate 5 of 10 (accepted 1, no preference 1, changed with order 1), unanswered 2; 5 of 6 decisive, 95% Wilson 0.44 to 0.97, consistent with no preference; candidate answer longer in 3 of the 5",
+    );
+    const decided = await familyOutcomesFromLedger(
+      heldOutDiffering(Array.from({ length: 10 }, () => "candidate" as const)),
+      plan(false),
+      replay("pricier"),
+      ceilings,
+      policy,
+    );
+    expect(formatPreferenceCell(decided.families[0]!.preference!)).toBe(
+      "prefers candidate 10 of 10 (accepted 0, no preference 0, changed with order 0); 10 of 10 decisive, 95% Wilson 0.72 to 1.00; candidate answer longer in 5 of the 10",
+    );
+  });
+
+  it("renders both sections for a named candidate that costs more and won the held-out half", async () => {
+    const { families } = await familyOutcomesFromLedger(
+      heldOutDiffering(["candidate", "candidate", "accepted", "absent"]),
+      plan(true),
+      replay("pricier"),
+      ceilings,
+      policy,
+    );
+    expect(families[0]!.decisionDisplay).toBe("inconclusive");
+    const data = reportCandidates(
+      families,
+      plan(true),
+      replay("pricier").candidates,
+      [receipt],
+      policy.passFraction,
+    );
+    expect(candidateSections(families, data!)).toEqual([
+      "## Candidate screening (shortlist half)",
+      "",
+      screeningCaption("1 candidate"),
+      "",
+      ...screeningHeader,
+      `| fam | beta/cand | 2 | 12/12 (100.0%) | pass | winner on held-out cases: inconclusive | no differing cases |`,
+      "",
+      "## Candidates that cost more than the recorded model",
+      "",
+      costsMoreCaption,
+      "",
+      ...costsMoreHeader,
+      "| fam | beta/cand | acme/large-1 | inconclusive | 2 vs 1 USD per million tokens | $0.000002 vs $0.000001 | gamma/judge | prefers candidate 2 of 4 (accepted 1, no preference 0, changed with order 0), unanswered 1; too few decisive cases to indicate a preference; candidate answer longer in 1 of the 2 |",
+      "",
+      "- fam, beta/cand (held-out half): prefers candidate h00, h01; accepted h02; unanswered h03",
+      "",
+    ]);
+  });
+
+  it("shows a report-only recommendation with no differing cases", async () => {
+    const { families } = await familyOutcomesFromLedger(
+      heldOutDiffering([]),
+      plan(false),
+      replay("pricier"),
+      ceilings,
+      policy,
+    );
+    const data = reportCandidates(
+      families,
+      plan(false),
+      replay("pricier").candidates,
+      [receipt],
+      policy.passFraction,
+    );
+    const sections = candidateSections(families, data!);
+    expect(sections).not.toContain("## Candidate screening (shortlist half)");
+    expect(sections.slice(-4)).toEqual([
+      "| fam | beta/cand | acme/large-1 | recommend (report only) | 2 vs 1 USD per million tokens | $0.000002 vs $0.000001 | none | no differing cases |",
+      "",
+      "- fam, beta/cand (held-out half): no differing cases",
+      "",
+    ]);
+  });
+
+  it("lists a screened-out candidate that costs more with its shortlist-half preference", async () => {
+    const executions = cases
+      .filter(({ split }) => split === "shortlist")
+      .map(({ caseId }) => execution(caseId));
+    const failed = new Set(["s00", "s01", "s02", "s03"]);
+    const { families } = await familyOutcomesFromLedger(
+      ledger({
+        executions,
+        assessments: executions.map(({ executionId, caseId }) =>
+          gate(executionId, !failed.has(caseId)),
+        ),
+        preferences: [
+          preference(execution("s00").executionId, "candidate"),
+          preference(execution("s01").executionId, "accepted"),
+        ],
+      }),
+      plan(true),
+      replay("pricier"),
+      ceilings,
+      policy,
+    );
+    const data = reportCandidates(
+      families,
+      plan(true),
+      replay("pricier").candidates,
+      [],
+      policy.passFraction,
+    );
+    const cell =
+      "prefers candidate 1 of 4 (accepted 1, no preference 0, changed with order 0), unanswered 2; too few decisive cases to indicate a preference; candidate answer longer in 1 of the 1";
+    expect(candidateSections(families, data!)).toEqual([
+      "## Candidate screening (shortlist half)",
+      "",
+      screeningCaption("1 candidate"),
+      "",
+      ...screeningHeader,
+      `| fam | beta/cand | 2 | 8/12 (66.7%) | fail | screened out | ${cell} |`,
+      "",
+      "## Candidates that cost more than the recorded model",
+      "",
+      costsMoreCaption,
+      "",
+      ...costsMoreHeader,
+      `| fam | beta/cand | acme/large-1 | screened out | 2 vs 1 USD per million tokens | n/a vs n/a | gamma/judge | not run on the held-out half; shortlist half: ${cell} |`,
+      "",
+      "- fam, beta/cand (shortlist half): prefers candidate s00; accepted s01; unanswered s02, s03",
+      "",
+    ]);
+  });
+
+  it("does not ask about a candidate that does not cost more and names the one sent behind it", async () => {
+    const shortlist = cases.filter(({ split }) => split === "shortlist");
+    const executions = [
+      ...cases.map(({ caseId }) => execution(caseId, { candidate: cheaperId })),
+      ...shortlist.map(({ caseId }) => execution(caseId)),
+    ];
+    const pricierDiffers = execution("s00").executionId;
+    const models = [
+      { id: candidateId, price: "pricier" as const },
+      { id: cheaperId, price: "cheaper" as const },
+    ];
+    const { families } = await familyOutcomesFromLedger(
+      ledger({
+        executions,
+        assessments: executions.map(({ executionId }) =>
+          gate(executionId, executionId !== pricierDiffers),
+        ),
+        preferences: [preference(pricierDiffers, "candidate")],
+      }),
+      plan(true),
+      replay("pricier", "judge", models),
+      ceilings,
+      policy,
+    );
+    const data = reportCandidates(
+      families,
+      plan(true),
+      replay("pricier", "judge", models).candidates,
+      [receipt],
+      policy.passFraction,
+    );
+    const cell =
+      "prefers candidate 1 of 1 (accepted 0, no preference 0, changed with order 0); too few decisive cases to indicate a preference; candidate answer longer in 1 of the 1";
+    const display = families[0]!.decisionDisplay;
+    expect(candidateSections(families, data!)).toEqual([
+      "## Candidate screening (shortlist half)",
+      "",
+      screeningCaption("2 candidates"),
+      "",
+      ...screeningHeader,
+      `| fam | delta/cheap | 0.5 | 12/12 (100.0%) | pass | winner on held-out cases: ${display} | not asked: does not cost more |`,
+      `| fam | beta/cand | 2 | 11/12 (91.7%) | pass | passed; not sent to the held-out half: a cheaper candidate passed | ${cell} |`,
+      "",
+      "## Candidates that cost more than the recorded model",
+      "",
+      costsMoreCaption,
+      "",
+      ...costsMoreHeader,
+      `| fam | beta/cand | acme/large-1 | passed; not sent to the held-out half: a cheaper candidate passed | 2 vs 1 USD per million tokens | n/a vs n/a | gamma/judge | not run on the held-out half; shortlist half: ${cell} |`,
+      "",
+      "- fam, beta/cand (shortlist half): prefers candidate s00",
+      "",
+    ]);
+  });
+
+  it("reads not measured under an external evaluator", async () => {
+    const graded = heldOutDiffering(["candidate"]);
+    const { families } = await familyOutcomesFromLedger(
+      {
+        ...graded,
+        assessments: graded.assessments.map((assessment) => ({
+          ...assessment,
+          evaluatorId: "promptfoo",
+        })),
+      },
+      plan(false),
+      replay("pricier", "promptfoo"),
+      ceilings,
+      policy,
+    );
+    const data = reportCandidates(
+      families,
+      plan(false),
+      replay("pricier", "promptfoo").candidates,
+      [receipt],
+      policy.passFraction,
+    );
+    const sections = candidateSections(families, data!);
+    expect(sections).not.toContain("## Candidate screening (shortlist half)");
+    expect(sections.slice(-4)).toEqual([
+      `| fam | beta/cand | acme/large-1 | ${families[0]!.decisionDisplay} | 2 vs 1 USD per million tokens | $0.000002 vs $0.000001 | external evaluator | not measured: an external evaluator grades this run |`,
+      "",
+      "- fam, beta/cand (held-out half): not measured: an external evaluator grades this run",
+      "",
+    ]);
+  });
+
+  it("names each family's candidate count when the families differ", async () => {
+    const { families } = await familyOutcomesFromLedger(
+      heldOutDiffering([]),
+      plan(true),
+      replay("cheaper"),
+      ceilings,
+      policy,
+    );
+    const family = families[0]!;
+    const other = {
+      ...family,
+      familyId: "other",
+      screening: [
+        ...family.screening!,
+        { ...family.screening![0]!, candidateId: "delta/cheap" },
+      ],
+    };
+    const sections = candidateSections([family, other], {
+      passFraction: policy.passFraction,
+      costsMore: [],
+    });
+    expect(sections[2]).toBe(
+      screeningCaption(
+        "the number of candidates in the family (fam: 1; other: 2)",
+      ),
+    );
+    expect(sections).not.toContain(
+      "## Candidates that cost more than the recorded model",
+    );
+  });
+
+  it("has neither section for a default run", async () => {
+    const { families } = await familyOutcomesFromLedger(
+      heldOutDiffering(["candidate"]),
+      plan(false),
+      replay("cheaper"),
+      ceilings,
+      policy,
+    );
+    expect(
+      reportCandidates(
+        families,
+        plan(false),
+        replay("cheaper").candidates,
+        [receipt],
+        policy.passFraction,
+      ),
+    ).toBeUndefined();
   });
 });

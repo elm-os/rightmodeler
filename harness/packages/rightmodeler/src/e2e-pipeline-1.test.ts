@@ -907,6 +907,15 @@ describe("built CLI pipeline", () => {
       expect(await caps()).toEqual(
         [...stepRows, `- released since: ${since}`].sort(),
       );
+      // A default run names no candidate and replays none that costs more.
+      const defaultReport = await storeText(
+        new FsStore(join(repo, ".rightmodeler")),
+        reportKey("project", "report.md"),
+      );
+      expect(defaultReport).not.toContain("## Candidate screening");
+      expect(defaultReport).not.toContain(
+        "## Candidates that cost more than the recorded model",
+      );
       const replayed = new Set(stub.getRequests().map(({ model }) => model));
       expect(replayed).toContain("acme/small-1");
       expect(replayed).not.toContain("acme/lite-1");
@@ -1047,6 +1056,13 @@ describe("built CLI pipeline", () => {
         reportKey("project", "report.md"),
       );
       expect(report).toContain("\n- named candidates: lite-1\n");
+      expect(report).toContain("\n## Candidate screening (shortlist half)\n");
+      expect(report).toMatch(
+        /^\| summarize \| acme\/lite-1 \| [\d.]+ \| \d+\/\d+ \([\d.]+%\) \| (?:pass|fail) \| .+ \| not asked: does not cost more \|$/mu,
+      );
+      expect(report).not.toContain(
+        "## Candidates that cost more than the recorded model",
+      );
       expect(report).not.toMatch(/^- (?:released|droppedByReleaseWindow) /mu);
       expect(stub.getRequests().map(({ model }) => model)).toContain(
         "acme/lite-1",

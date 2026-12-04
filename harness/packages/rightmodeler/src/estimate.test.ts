@@ -44,6 +44,7 @@ describe("estimateReplayCost", () => {
       ],
       candidates,
       judge: () => judge,
+      pricier: new Map(),
     });
 
     expect(estimate.shortlistCostUsd).toBeCloseTo(0.525);
@@ -89,6 +90,7 @@ describe("estimateReplayCost", () => {
       ],
       candidates,
       judge: (stepId) => (stepId === "step-1" ? judge : otherJudge),
+      pricier: new Map(),
     });
 
     expect(estimate.judgeCostUsd).toBeCloseTo(1.8);
@@ -102,6 +104,7 @@ describe("estimateReplayCost", () => {
         cases: [replayCase("shortlist", "missing", 1, 1)],
         candidates: [],
         judge: undefined,
+        pricier: new Map(),
       }),
     ).toThrow("unknown step: missing");
   });
@@ -122,6 +125,7 @@ describe("estimateReplayCost", () => {
           },
         ],
         judge: undefined,
+        pricier: new Map(),
       }),
     ).toThrow("Shortlisted candidate has no pricing: provider/first");
   });
@@ -132,6 +136,7 @@ describe("estimateReplayCost", () => {
       cases: [],
       candidates: [],
       judge: undefined,
+      pricier: new Map(),
     });
 
     expect(estimate.judgeCostUsd).toBe(0);
@@ -141,6 +146,89 @@ describe("estimateReplayCost", () => {
         exclusion.includes("Built-in judge"),
       ),
     ).toBe(false);
+  });
+
+  describe("judge preference calls for candidates that cost more", () => {
+    const steps = [
+      { family: "family", stepId: "step-1" },
+      { family: "family", stepId: "step-2" },
+    ];
+    const cases = [
+      replayCase("shortlist", "step-1", 100, 10),
+      replayCase("shortlist", "step-2", 50, 5),
+      replayCase("holdout", "step-1", 200, 20),
+      replayCase("holdout", "step-2", 100, 10),
+    ];
+    const basis =
+      "Worst-case candidate reservation from corpus token bounds and current provider catalog pricing; holdout uses the most expensive possible family winner. Judge calls are priced at two calls per replayed cell.";
+    const without = estimateReplayCost({
+      steps,
+      cases,
+      candidates,
+      judge: () => judge,
+      pricier: new Map(),
+    });
+
+    it("leaves an estimate with no such candidate unchanged", () => {
+      expect(without.basis).toBe(basis);
+      expect(without).not.toHaveProperty("preferenceCostUsd");
+      expect(without).not.toHaveProperty("preferenceCalls");
+      for (const step of without.shortlist) {
+        expect(step).not.toHaveProperty("costsMoreCandidateIds");
+      }
+    });
+
+    it("prices two calls per shortlist case and the costliest held-out candidate, as if every answer differed", () => {
+      // Each judge call costs contextTokens * 0.0001 + 100 * 0.0002: 0.03 and
+      // 0.025 on the shortlist half, 0.04 and 0.03 on the held-out half.
+      const one = estimateReplayCost({
+        steps,
+        cases,
+        candidates,
+        judge: () => judge,
+        pricier: new Map([["family", new Set(["provider/second"])]]),
+      });
+      expect(one.preferenceCalls).toBe(8);
+      expect(one.preferenceCostUsd).toBeCloseTo(0.11 + 0.14);
+      expect(one.projectedCostUsd).toBeCloseTo(without.projectedCostUsd + 0.25);
+      expect(one.judgeCostUsd).toBe(without.judgeCostUsd);
+      expect(one.judgeCalls).toBe(without.judgeCalls);
+      expect(one.basis).toBe(
+        `${basis} Judge preference calls for candidates that cost more than the recorded model are priced at two calls per replayed case, as if every answer differed.`,
+      );
+      expect(one.shortlist.map((step) => step.costsMoreCandidateIds)).toEqual([
+        ["provider/second"],
+        ["provider/second"],
+      ]);
+
+      // Both cost more: every shortlist cell, and one held-out winner.
+      const both = estimateReplayCost({
+        steps,
+        cases,
+        candidates,
+        judge: () => judge,
+        pricier: new Map([
+          ["family", new Set(["provider/first", "provider/second"])],
+        ]),
+      });
+      expect(both.preferenceCalls).toBe(12);
+      expect(both.preferenceCostUsd).toBeCloseTo(0.22 + 0.14);
+    });
+
+    it("makes no preference calls under an external evaluator", () => {
+      const estimate = estimateReplayCost({
+        steps,
+        cases,
+        candidates,
+        judge: undefined,
+        pricier: new Map([["family", new Set(["provider/second"])]]),
+      });
+      expect(estimate).not.toHaveProperty("preferenceCalls");
+      expect(estimate.basis).toBe(basis);
+      expect(
+        estimate.shortlist.map((step) => step.costsMoreCandidateIds),
+      ).toEqual([["provider/second"], ["provider/second"]]);
+    });
   });
 });
 
