@@ -82,10 +82,13 @@ function checkRender(
     const stepIds = actual.records.map(({ stepId }) => stepId);
     expect(new Set(stepIds).size).toBe(stepIds.length);
     expect(actual.collapsed).toEqual(expected.collapsed);
+    const callAt = new Map(
+      rendered.calls.map(({ line, call }) => [line, call.id]),
+    );
     return {
       rendered,
       stepIds: new Map(
-        expected.records.map(({ callId, stepId }) => [callId, stepId]),
+        actual.records.map(({ line, stepId }) => [callAt.get(line)!, stepId]),
       ),
     };
   } catch (error) {
@@ -102,7 +105,16 @@ function forEachSeed(
   check: (file: SwarmFile) => void,
 ): void {
   for (let seed = first; seed <= last; seed += 1) {
-    check(generateSwarmFile(seed));
+    const file = generateSwarmFile(seed);
+    try {
+      check(file);
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error);
+      if (text.startsWith("swarm seed ")) throw error;
+      throw new Error(
+        `swarm seed ${seed} failed: ${text}\n--- generated source ---\n${renderSwarmFile(file).source}`,
+      );
+    }
   }
 }
 
@@ -215,6 +227,7 @@ describe("scanner swarm", () => {
       const tally = {
         keptByFunctionId: 0,
         collapsedGroups: 0,
+        repeatedFunctionIdCollapses: 0,
         mixedGenericGroups: 0,
         interpolationMisses: 0,
         aliasedMisses: 0,
@@ -231,6 +244,14 @@ describe("scanner swarm", () => {
           path: PATH,
         });
         tally.collapsedGroups += expected.collapsed.length;
+        const literalAt = new Set(
+          rendered.calls
+            .filter(({ call }) => call.telemetry.kind === "literal")
+            .map(({ line }) => line),
+        );
+        tally.repeatedFunctionIdCollapses += expected.collapsed.filter(
+          ({ dropped }) => dropped.some((line) => literalAt.has(line)),
+        ).length;
         tally.toolDefinitions += rendered.toolLines.length;
         tally.lookalikes += rendered.lookalikeLines.length;
         const keptIds = new Set(expected.records.map(({ callId }) => callId));
