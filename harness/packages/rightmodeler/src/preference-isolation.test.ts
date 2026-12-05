@@ -245,95 +245,116 @@ function decisionView(
 }
 
 describe("judge preference isolation (I3)", () => {
-  it("exhaustive: verdicts, gates, selection and display never change with preference facts", async () => {
-    // Domain: candidate list price {cheaper, pricier} x cascade finding
-    // {none, isolated} x gate outcome {pass, fail} on each of 4 executions x
-    // preference fact {absent, candidate, accepted, no_preference,
-    // inconsistent, old rubric version} on each of those 4 executions.
-    const displays = new Set<string>();
+  // Domain: candidate list price {cheaper, pricier} x cascade finding
+  // {none, isolated} x gate outcome {pass, fail} on each of 4 executions x
+  // preference fact {absent, candidate, accepted, no_preference,
+  // inconsistent, old rubric version} on each of those 4 executions. One
+  // test per (price, cascade) pair keeps each well inside the timeout on a
+  // slow runner.
+  const displays = new Set<string>();
+  const pairsRun = new Set<string>();
+
+  async function exhaustivePair(
+    price: keyof typeof prices,
+    cascade: boolean,
+  ): Promise<void> {
     let checked = 0;
     let measured = 0;
-    for (const price of ["cheaper", "pricier"] as const) {
-      for (const cascade of [false, true]) {
-        for (let gates = 0; gates < 16; gates += 1) {
-          const executions = cases.map(({ caseId }) => execution(caseId));
-          const failed = new Set(
-            VARIABLE.filter((_, index) => (gates >> index) & 1),
-          );
-          const assessments = executions.map(({ executionId, caseId }) =>
-            gate(executionId, !failed.has(caseId)),
-          );
-          const base = {
-            executions,
-            assessments,
-            ...(cascade ? { cascadeFindings: [isolated] } : {}),
-          };
-          const without = await familyOutcomesFromLedger(
-            ledger(base),
-            plan(true),
-            replay(price),
-            ceilings,
-            policy,
-          );
-          // The loop awaits only resolved promises, so yield to the event
-          // loop now and then to keep the test runner's worker responsive.
-          await new Promise((resolve) => setImmediate(resolve));
-          const expected = decisionView(without.families);
-          displays.add(expected[0]!.decisionDisplay);
-          for (let mask = 0; mask < 6 ** VARIABLE.length; mask += 1) {
-            const states = VARIABLE.map(
-              (_, index) =>
-                PREFERENCE_STATES[Math.floor(mask / 6 ** index) % 6]!,
+    for (let gates = 0; gates < 16; gates += 1) {
+      const executions = cases.map(({ caseId }) => execution(caseId));
+      const failed = new Set(
+        VARIABLE.filter((_, index) => (gates >> index) & 1),
+      );
+      const assessments = executions.map(({ executionId, caseId }) =>
+        gate(executionId, !failed.has(caseId)),
+      );
+      const base = {
+        executions,
+        assessments,
+        ...(cascade ? { cascadeFindings: [isolated] } : {}),
+      };
+      const without = await familyOutcomesFromLedger(
+        ledger(base),
+        plan(true),
+        replay(price),
+        ceilings,
+        policy,
+      );
+      // The loop awaits only resolved promises, so yield to the event
+      // loop now and then to keep the test runner's worker responsive.
+      await new Promise((resolve) => setImmediate(resolve));
+      const expected = decisionView(without.families);
+      displays.add(expected[0]!.decisionDisplay);
+      for (let mask = 0; mask < 6 ** VARIABLE.length; mask += 1) {
+        const states = VARIABLE.map(
+          (_, index) => PREFERENCE_STATES[Math.floor(mask / 6 ** index) % 6]!,
+        );
+        const preferences = VARIABLE.flatMap((caseId, index) => {
+          const state = states[index]!;
+          return state === "absent"
+            ? []
+            : [preference(execution(caseId).executionId, state)];
+        });
+        const withFacts = await familyOutcomesFromLedger(
+          ledger({ ...base, preferences }),
+          plan(true),
+          replay(price),
+          ceilings,
+          policy,
+        );
+        expect(decisionView(withFacts.families)).toEqual(expected);
+        expect(withFacts.allVerdicts).toEqual(without.allVerdicts);
+        const readout = withFacts.families[0]!.preference;
+        if (price === "pricier") {
+          // The facts are linked: every differing held-out case is asked
+          // and only current-rubric facts on them count.
+          expect(readout?.status).toBe("measured");
+          if (readout?.status === "measured") {
+            const differing = ["h00", "h01"].filter((caseId) =>
+              failed.has(caseId),
             );
-            const preferences = VARIABLE.flatMap((caseId, index) => {
-              const state = states[index]!;
-              return state === "absent"
-                ? []
-                : [preference(execution(caseId).executionId, state)];
-            });
-            const withFacts = await familyOutcomesFromLedger(
-              ledger({ ...base, preferences }),
-              plan(true),
-              replay(price),
-              ceilings,
-              policy,
-            );
-            expect(decisionView(withFacts.families)).toEqual(expected);
-            expect(withFacts.allVerdicts).toEqual(without.allVerdicts);
-            const readout = withFacts.families[0]!.preference;
-            if (price === "pricier") {
-              // The facts are linked: every differing held-out case is asked
-              // and only current-rubric facts on them count.
-              expect(readout?.status).toBe("measured");
-              if (readout?.status === "measured") {
-                const differing = ["h00", "h01"].filter((caseId) =>
-                  failed.has(caseId),
-                );
-                expect(readout.asked).toBe(differing.length);
-                const answered = differing.filter((caseId) => {
-                  const state = states[VARIABLE.indexOf(caseId)]!;
-                  return state !== "absent" && state !== "old_rubric";
-                }).length;
-                expect(readout.asked - readout.unanswered).toBe(answered);
-                if (answered > 0) measured += 1;
-              }
-              expect(
-                withFacts.families[0]!.screening?.[0]?.preference,
-              ).toMatchObject({
-                split: "shortlist",
-                asked: ["s00", "s01"].filter((caseId) => failed.has(caseId))
-                  .length,
-              });
-            } else {
-              expect(readout).toBeUndefined();
-            }
-            checked += 1;
+            expect(readout.asked).toBe(differing.length);
+            const answered = differing.filter((caseId) => {
+              const state = states[VARIABLE.indexOf(caseId)]!;
+              return state !== "absent" && state !== "old_rubric";
+            }).length;
+            expect(readout.asked - readout.unanswered).toBe(answered);
+            if (answered > 0) measured += 1;
           }
+          expect(
+            withFacts.families[0]!.screening?.[0]?.preference,
+          ).toMatchObject({
+            split: "shortlist",
+            asked: ["s00", "s01"].filter((caseId) => failed.has(caseId)).length,
+          });
+        } else {
+          expect(readout).toBeUndefined();
         }
+        checked += 1;
       }
     }
-    expect(checked).toBe(2 * 2 * 16 * 6 ** 4);
-    expect(measured).toBeGreaterThan(0);
+    expect(checked).toBe(16 * 6 ** 4);
+    if (price === "pricier") expect(measured).toBeGreaterThan(0);
+    pairsRun.add(`${price}/${cascade}`);
+  }
+
+  for (const price of ["cheaper", "pricier"] as const) {
+    for (const cascade of [false, true]) {
+      it(`exhaustive (${price} candidate, ${cascade ? "isolated cascade" : "no cascade"}): verdicts, gates, selection and display never change with preference facts`, async () => {
+        await exhaustivePair(price, cascade);
+      });
+    }
+  }
+
+  it("exhaustive: the four price and cascade pairs together reach every decision", () => {
+    // Reads the displays the four tests above filled (tests in a file run in
+    // order), so it fails unless all four ran, for example under a filter.
+    expect([...pairsRun].sort()).toEqual([
+      "cheaper/false",
+      "cheaper/true",
+      "pricier/false",
+      "pricier/true",
+    ]);
     // The domain reaches every decision the gates can give here.
     expect([...displays].sort()).toEqual([
       "inconclusive",
