@@ -36,12 +36,12 @@ const TERMS: Term[] = [
   {
     term: "Swap candidate",
     slug: "swap-candidate",
-    def: "A cheaper or newer model shortlisted for one step, from your provider's live catalog or named with --candidate, and replayed on that step's recorded inputs. Models you name with --candidate are tested at any price. One that costs more than the current model at list price is report only: the report shows its evidence, and apply does not open a pull request for it. Clearing every gate is evidence of agreement with what you shipped, not ground-truth correctness.",
+    def: "A cheaper or newer model shortlisted for one step, from your provider's live catalog or named with --candidate, and replayed on that step's recorded inputs. One that costs more than the current model at list price is a report-only candidate. Clearing every gate is evidence of agreement with what you shipped, not ground-truth correctness.",
   },
   {
     term: "Report-only candidate",
     slug: "report-only-candidate",
-    def: "A candidate whose list price is above the current model's, named with --candidate or admitted to the shortlist by --include-newer. It is replayed, judged and reported like any other candidate, and apply does not open a pull request for it, even when it clears every release gate; a person makes that change by hand. When the built-in judge grades, its report adds the judge's preference on the cases where its answer was not judged equivalent to the recorded one: the judge's opinion, shown for context, never a release gate. A candidate at the same list price is not report only.",
+    def: "A candidate whose list price is above the current model's, named with --candidate or admitted to the shortlist by --include-newer. It is replayed, judged and reported like any other candidate, and apply does not open a pull request for it, even when it clears every release gate: a person makes that change by hand. A candidate at the same list price is not report only.",
   },
   {
     term: "Model downgrade",

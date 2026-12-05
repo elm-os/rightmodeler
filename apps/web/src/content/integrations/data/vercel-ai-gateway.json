@@ -33,7 +33,7 @@
     }
   ],
   "setup": {
-    "intro": "Use a Vercel AI Gateway key with credits, exported by you and named on the command line. Project the spend with estimate before the first paid call, then cap the real run. The file you pass with --traces is your app's own recorded telemetry, such as AI SDK spans exported as OTLP JSON; the Gateway's exports hold no prompts.",
+    "intro": "Use a Vercel AI Gateway key with credits, exported by you and named on the command line. Project the spend with estimate before the first paid call, then cap the real run. The trace file is your app's own recorded telemetry, such as AI SDK spans exported as OTLP JSON; the Gateway's exports hold no prompts.",
     "commands": [
       {
         "comment": "# replay and judge calls bill to your Gateway credits",

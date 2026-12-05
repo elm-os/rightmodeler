@@ -54,7 +54,7 @@
     },
     {
       "title": "Keep Modaic on its own job today",
-      "body": "No wiring is needed to use both. Modaic keeps making and calibrating the decisions your product runs; rightmodeler validates swaps to cheaper or newer models for each step of your agent, offline, and opens each one that clears every release gate as a draft pull request."
+      "body": "No wiring is needed to use both. Modaic keeps making and calibrating the decisions your product runs; rightmodeler validates swaps to cheaper or newer models for each step of your agent, offline, and opens each one that clears every release gate, and does not cost more, as a draft pull request."
     },
     {
       "title": "See which judge graded a swap",
