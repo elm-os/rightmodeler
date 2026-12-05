@@ -95,7 +95,7 @@
       "type": "prose",
       "heading": "The honest part",
       "paragraphs": [
-        "The Open Frontier shows the whole field on one attributed index, closed models included, with licenses and prices, and there is nothing to install. rightmodeler only ever sees the candidates your configured provider lists, and only the ones cheaper than what a step runs today.",
+        "The Open Frontier shows the whole field on one attributed index, closed models included, with licenses and prices, and there is nothing to install. rightmodeler only ever sees the candidates your configured provider lists, by default only the ones cheaper than what a step runs today; one that costs more, named with --candidate or admitted with --include-newer, is report only.",
         "It is useful before you have traffic. rightmodeler needs recorded traces and has nothing to say about a system that has not run yet.",
         "rightmodeler ranks no models and publishes no scores. A verdict on your traces says nothing about anyone else's, and it measures agreement with the output you shipped, not ground-truth correctness."
       ]

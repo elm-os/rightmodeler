@@ -127,7 +127,7 @@
       "paragraphs": [
         "Optima grades work rightmodeler does not replay. Its agentic tasks run models with tools in a sandbox and score the files they hand in, and its interaction tasks simulate whole conversations with different kinds of users. rightmodeler resends each recorded conversation as text: a conversation that carries tool definitions or tool calls is left out of the replay sample, and a call site that needs tools or structured output ends with no verdict.",
         "Optima works before you have traffic. Describe the work and attach a few examples, and its build agent drafts the tasks and rubrics with you. rightmodeler needs recorded traces and has nothing to say about a step that has not run.",
-        "Optima looks across the field, so it can tell you when a stronger model is worth paying for. rightmodeler only tests models cheaper than what a step runs today, and only ones your configured provider lists.",
+        "Optima looks across the field, so it can tell you when a stronger model is worth paying for. rightmodeler only tests models your configured provider lists, by default only ones cheaper than what a step runs today; one that costs more, named with --candidate or admitted with --include-newer, is report only and never becomes a pull request.",
         "Optima's grading handles tasks with no single right answer: a judge panel you calibrate compares two responses head to head. rightmodeler's reference is the output you shipped, so its verdicts measure agreement with that output, not ground-truth correctness."
       ]
     },
