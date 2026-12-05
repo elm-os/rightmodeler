@@ -122,7 +122,7 @@
     },
     {
       "q": "I do not log my OpenAI calls today. What is the minimum?",
-      "a": "A thin wrapper around chat.completions.create that writes one JSON line per call: a case_id for the run, the request kwargs, and response.model_dump(). Most agent codebases already have a choke point every call passes through; that is the place."
+      "a": "A thin wrapper around chat.completions.create that writes one JSON line per call: a case_id for the run, the request kwargs, and response.model_dump(). Most agent codebases already have a choke point every call passes through; that is the place. If your app does not record its prompts, write reference cases instead: test inputs run through your own prompt builders, each with an output your team accepts, in this same JSONL shape, with a case_id no other line uses, name set to the family the case belongs to, and the token usage the provider reported. A verdict then measures agreement with the outputs in that file, so it is only as good as the inputs you chose and the outputs you accepted. rightmodeler docs reference-cases prints the guide."
     },
     {
       "q": "Why does it need case_id?",
