@@ -7,8 +7,8 @@ export type NewsletterResult =
   | { outcome: "subscribed" }
   // The platform emailed a confirmation link: they join once they click it.
   | { outcome: "confirm" }
-  // The address can't join: a typo, a domain that takes no email, or a contact the list no longer emails (unsubscribed,
-  // dormant, bounced or complained). message is the platform's words for the person typing: "Did you mean ...?".
+  // The address can't join: a typo, a domain that takes no email, or a contact the list can't email again (bounced or
+  // complained). message is the platform's words for the person typing: "Did you mean ...?".
   | { outcome: "refused"; message?: string }
   | { outcome: "limited" }
   | { outcome: "unavailable" };
@@ -27,8 +27,8 @@ export function clientIp(request: Request): string | undefined {
 
 // Signs someone up through the platform's add_contact (POST /api/v1/contacts), which sends the welcome or confirmation
 // email itself. Never throws and gives up after timeoutMs: a platform that is down, slow or not configured yet must not
-// break or stall the page that asked. No resubscribe: through the API it would bring back someone who unsubscribed
-// without the confirmation email the platform's own forms ask for, so anyone typing their address could.
+// break or stall the page that asked. resubscribe lets someone who unsubscribed come back: with a signups only key the
+// platform sends them its confirmation email and they rejoin once they click it, so typing their address can't.
 export async function addToNewsletter(
   signup: { email: string; ip?: string; source: string; tags?: string[] },
   timeoutMs = 5000,
@@ -55,7 +55,7 @@ export async function addToNewsletter(
         authorization: `Bearer ${key}`,
         "content-type": "application/json",
       },
-      body: JSON.stringify({ newsletter, ...signup }),
+      body: JSON.stringify({ newsletter, ...signup, resubscribe: true }),
       signal,
     });
     // A body that isn't JSON isn't the platform's answer; one the timeout cut off is a timeout.

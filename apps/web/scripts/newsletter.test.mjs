@@ -83,11 +83,12 @@ test("a new contact is subscribed, through one request with the key, the newslet
   assert.deepEqual(JSON.parse(sent.body), {
     newsletter: "rightmodeler",
     ...SIGNUP,
+    resubscribe: true,
   });
   assert.equal(logged(), 0);
 });
 
-test("a signup never asks to resubscribe, and leaves out what it does not have", async () => {
+test("a signup asks to resubscribe, and leaves out what it does not have", async () => {
   await addToNewsletter({
     email: "jane@company.com",
     source: "rightmodeler.com/footer",
@@ -96,7 +97,14 @@ test("a signup never asks to resubscribe, and leaves out what it does not have",
     newsletter: "rightmodeler",
     email: "jane@company.com",
     source: "rightmodeler.com/footer",
+    resubscribe: true,
   });
+});
+
+test("someone who unsubscribed and signs up again is told to confirm", async () => {
+  reply = json(200, { ...CONTACT, created: false, status: "pending" });
+  assert.deepEqual(await addToNewsletter(SIGNUP), { outcome: "confirm" });
+  assert.equal(logged(), 0);
 });
 
 test("a pending contact is told to confirm, whether new or already on the list", async () => {
