@@ -2,7 +2,7 @@
 name: rightmodeler
 license: MIT
 metadata:
-  version: "0.6.5"
+  version: "0.7.0"
 description: >-
   Validate swaps to cheaper or newer models on recorded traces before they reach
   production. Drive the installed rightmodeler TypeScript CLI through its resumable
@@ -100,7 +100,7 @@ summarize whether this is a new or resumed run and restate the agreed scope.
 
 ## 3. Locate the CLI
 
-This runbook is for rightmodeler 0.6.5.
+This runbook is for rightmodeler 0.7.0.
 
 Prefer an already installed bin. Then prefer the dependency-local bundled bin.
 Fall back to the published package through `npx`:
@@ -130,7 +130,7 @@ Compare the version the CLI prints with the version this runbook is for:
 
 - Same version: continue.
 - The CLI is older: tell the user, and offer to run this version with
-  `npx --yes rightmodeler@0.6.5` in place of the installed CLI. Until they agree, follow the
+  `npx --yes rightmodeler@0.7.0` in place of the installed CLI. Until they agree, follow the
   installed CLI's help and shipped docs.
 - The CLI is newer: this copy of the skill is out of date. When the CLI's major or minor
   version is newer, the CLI says so with a `skill_outdated` warning. Relay the warning and
