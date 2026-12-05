@@ -444,9 +444,10 @@ export default function BsideCaseStudyPage() {
             everywhere, but a model for each workload. Eleven workloads, each on
             the smallest model and reasoning effort that met its configured
             benchmark bar, with Terra and Sol kept for the work that deserves
-            them. The rightmodeler CLI validates swaps to cheaper models;
-            reasoning-effort settings and upgrades to pricier models are outside
-            what it validates today.
+            them. The rightmodeler CLI validates swaps to cheaper or newer
+            models, and reports a candidate that costs more without opening a
+            pull request for it; reasoning-effort settings are outside what it
+            validates today.
           </P>
           <PullQuote>&ldquo;{study.testimonial.quote}&rdquo;</PullQuote>
           <P>

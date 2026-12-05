@@ -89,7 +89,7 @@ The model uses one representative request shape. Applying its per-request cost d
 
 projected from one representative request · current pricing
 
-This is what the engagement produced: a model for every job, with the flagship kept, and sometimes promoted, for the work that deserves it. The rightmodeler CLI validates swaps to cheaper models; reasoning-effort settings and upgrades to pricier models are outside what it validates today.
+This is what the engagement produced: a model for every job, with the flagship kept, and sometimes promoted, for the work that deserves it. The rightmodeler CLI validates swaps to cheaper or newer models, and reports a candidate that costs more without opening a pull request for it; reasoning-effort settings are outside what it validates today.
 
 > "rightmodeler concentrated intelligence where our members feel it. The hardest coaching moved up to Sol, routine work got faster, and cost per request dropped by more than half."
 
