@@ -20,7 +20,7 @@ Frontier everywhere costs too much: the most expensive model on every step feels
 ## With rightmodeler
 
 - Steps are validated on your own traces, with candidate agreement measured per step.
-- Only cheaper models are candidates, each judged against the output you accepted and held to your quality floor.
+- By default only cheaper models are candidates; a model you name, or a newer one admitted with --include-newer, can cost more and is then report only. Each is judged against the output you accepted and held to your quality floor.
 - The report has line items: save, quality, evidence, and sample size for every step.
 - One command on the traces you already have. No new SDK, nothing in your request path.
 - Thin evidence means abstain: the frontier model stays exactly where it earns its price.
