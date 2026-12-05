@@ -10,7 +10,7 @@ Open source · by rightmodeler
 
 rightmodeler agent is the maintenance loop, on a schedule. A weekly catalog and price check flags cheaper new or repriced models and projects what a replay would cost. On your word, it replays the candidate on your production traces and, once the swap clears every gate, opens a draft pull request with the evidence attached. A person says go, and a person merges. Self-host it today from the MIT-licensed repo; the hosted version has a waitlist.
 
-Join the hosted version waitlist with your email address. One note when it opens, no spam.
+Join the hosted version waitlist with your email address. One note when it opens, no spam. To get the rightmodeler newsletter too, tick the box on the form.
 
 ## How it decides
 

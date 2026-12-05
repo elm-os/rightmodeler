@@ -8,7 +8,7 @@ Legal
 
 What this site collects (very little), how it is used, and the choices you have.
 
-Last updated November 16, 2026
+Last updated December 4, 2026
 
 The short version: we collect almost nothing, what you hand us stays with the team, and every list we run is one email away from removal.
 
@@ -20,12 +20,13 @@ rightmodeler is an ELM-OS project (referred to here as rightmodeler, we, or us).
 
 Two kinds of information, both small.
 
-- Information you give us. If you join the Crucible or hosted rightmodeler agent waitlist, we collect your email address. If you send feedback, we collect your email address and your message. If you have a coding agent send it for you, we collect the message and, when the agent adds them, its name, the rightmodeler version, a line of context such as the command that ran, and an email address for a reply.
+- Information you give us. If you join the Crucible or hosted rightmodeler agent waitlist, we collect your email address. If you subscribe to the rightmodeler newsletter, in the footer or with the box on the waitlist form, we collect your email address and pass your IP address to our newsletter service, which uses it only to limit repeated signups. If you send feedback, we collect your email address and your message. If you have a coding agent send it for you, we collect the message and, when the agent adds them, its name, the rightmodeler version, a line of context such as the command that ran, and an email address for a reply.
 - Information collected automatically. We use Vercel Analytics to understand aggregate site usage: pages viewed, referrers, country, and device type. It is anonymized, does not use advertising cookies, and does not follow you across other sites.
 
 ## How we use it
 
 - To send you the note you asked for when you joined a waitlist.
+- To send you the rightmodeler newsletter, if you subscribed. Every issue has an unsubscribe link.
 - To read, and usually answer, the feedback you send us.
 - To understand which pages are useful so we can improve the site.
 
@@ -33,11 +34,11 @@ We do not sell or rent your information, and we do not add you to marketing list
 
 ## Where it lives
 
-Waitlist and feedback submissions are delivered by Resend as email to the founding team's inboxes. We do not run a separate marketing database today. The site itself is hosted on Vercel, whose infrastructure processes requests in order to serve these pages.
+Waitlist and feedback submissions are delivered by Resend as email to the founding team's inboxes. Newsletter subscriptions are kept by our newsletter service at newsletter.aakashharish.com, which stores them in MongoDB Atlas and sends each issue through Amazon SES. The site itself is hosted on Vercel, whose infrastructure processes requests in order to serve these pages.
 
 ## Third parties
 
-Two services process data on our behalf: Vercel (hosting and anonymized analytics) and Resend (email delivery for waitlist and feedback submissions). Links that leave this site, to GitHub or LinkedIn for example, are governed by those sites' own policies.
+These services process data on our behalf: Vercel (hosting for this site and our newsletter service, and anonymized analytics), Resend (email delivery for waitlist and feedback submissions), MongoDB Atlas (storage for newsletter subscriptions), Amazon SES (newsletter delivery), and Upstash (signup limits and background jobs for the newsletter service). Links that leave this site, to GitHub or LinkedIn for example, are governed by those sites' own policies.
 
 ## Your choices
 

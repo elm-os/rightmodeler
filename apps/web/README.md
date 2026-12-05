@@ -11,4 +11,4 @@ From the repository root:
     pnpm --filter web run test    # node --test over scripts/*.test.mjs
 
 Do not start the dev server unless asked. Copy `.env.example` to `.env.local` for the three
-API routes that send email.
+API routes that send email and the newsletter signups.

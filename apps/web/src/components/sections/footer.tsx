@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { LogoMark } from "@/components/icons";
 import { Reveal } from "@/components/reveal";
+import { NewsletterForm } from "@/components/sections/newsletter-form";
 import { SocialLinks } from "@/components/sections/social-links";
 import { LICENSE_URL } from "@/lib/site";
 
@@ -21,6 +22,12 @@ export function Footer() {
             Crucible gives you open-source observability for agents and MCP
             servers. Today, the final yes stays yours.
           </p>
+          <div className="mt-8 max-w-md">
+            <NewsletterForm />
+            <p className="mt-3 font-mono text-caption text-fog">
+              Get the rightmodeler newsletter by email. Unsubscribe anytime.
+            </p>
+          </div>
         </Reveal>
 
         <Reveal

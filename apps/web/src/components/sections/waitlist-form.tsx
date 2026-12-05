@@ -4,10 +4,21 @@ import { useState } from "react";
 
 export type WaitlistProduct = "agent";
 
+// What app/api/waitlist/route.ts answers about the newsletter, when the box was ticked.
+type Newsletter = "subscribed" | "confirm" | "failed";
+
+const NEWSLETTER_NOTE: Record<Newsletter, string> = {
+  subscribed: "You’re also subscribed to the rightmodeler newsletter.",
+  confirm:
+    "To get the newsletter too, confirm your address from the email we sent you.",
+  failed:
+    "The newsletter signup didn’t go through. Try again with the form at the bottom of this page.",
+};
+
 type State =
   | { status: "idle" }
   | { status: "submitting" }
-  | { status: "success" }
+  | { status: "success"; newsletter?: Newsletter }
   | { status: "error"; message: string };
 
 export function WaitlistForm({ product }: { product: WaitlistProduct }) {
@@ -22,19 +33,24 @@ export function WaitlistForm({ product }: { product: WaitlistProduct }) {
       const res = await fetch("/api/waitlist", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: data.get("email"), product }),
+        body: JSON.stringify({
+          email: data.get("email"),
+          product,
+          newsletter: data.get("newsletter") === "on",
+        }),
       });
+      const answer = (await res.json().catch(() => null)) as {
+        error?: string;
+        newsletter?: Newsletter;
+      } | null;
       if (!res.ok) {
-        const data = (await res.json().catch(() => null)) as {
-          error?: string;
-        } | null;
         setState({
           status: "error",
-          message: data?.error ?? "Something went wrong. Please try again.",
+          message: answer?.error ?? "Something went wrong. Please try again.",
         });
         return;
       }
-      setState({ status: "success" });
+      setState({ status: "success", newsletter: answer?.newsletter });
     } catch {
       setState({
         status: "error",
@@ -44,10 +60,14 @@ export function WaitlistForm({ product }: { product: WaitlistProduct }) {
   }
 
   if (state.status === "success") {
+    const note = state.newsletter && NEWSLETTER_NOTE[state.newsletter];
     return (
-      <p className="max-w-md text-body text-midnight-ink">
-        You’re on the list. We’ll send one note when it opens.
-      </p>
+      <div role="status" className="max-w-md">
+        <p className="text-body text-midnight-ink">
+          You’re on the list. We’ll send one note when it opens.
+        </p>
+        {note && <p className="mt-2 text-body text-driftwood">{note}</p>}
+      </div>
     );
   }
 
@@ -77,6 +97,15 @@ export function WaitlistForm({ product }: { product: WaitlistProduct }) {
           {submitting ? "Sending…" : "Join the waitlist"}
         </button>
       </div>
+      <label className="flex items-start gap-3 text-body text-driftwood">
+        <input
+          type="checkbox"
+          name="newsletter"
+          disabled={submitting}
+          className="mt-1 size-4 shrink-0 accent-midnight-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-midnight-ink/40 focus-visible:ring-offset-2 focus-visible:ring-offset-parchment-white disabled:opacity-60"
+        />
+        Also send me the rightmodeler newsletter. Unsubscribe anytime.
+      </label>
       {state.status === "error" && (
         <p role="alert" className="text-body text-driftwood">
           {state.message}

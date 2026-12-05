@@ -3,6 +3,7 @@
 
 import { Resend } from "resend";
 import { WaitlistNotification } from "@/emails/waitlist-notification";
+import { addToNewsletter, clientIp } from "@/lib/newsletter";
 
 const RECIPIENTS = ["me@aakashharish.com", "me@ameyalambat.com"];
 // Verified Resend sending domain (rightmodeler.com).
@@ -14,13 +15,16 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export async function POST(request: Request) {
   let email: unknown;
   let product: unknown;
+  let newsletter: unknown;
   try {
     const body = (await request.json()) as {
       email?: unknown;
       product?: unknown;
+      newsletter?: unknown;
     } | null;
     email = body?.email;
     product = body?.product;
+    newsletter = body?.newsletter;
   } catch {
     return Response.json({ error: "Invalid request." }, { status: 400 });
   }
@@ -71,5 +75,18 @@ export async function POST(request: Request) {
     );
   }
 
-  return Response.json({ ok: true });
+  if (newsletter !== true) return Response.json({ ok: true });
+
+  // They are on the waitlist already: the newsletter only adds a line to the answer, and never fails it.
+  const { outcome } = await addToNewsletter({
+    email: clean,
+    ip: clientIp(request),
+    tags: ["waitlist"],
+    source: "rightmodeler.com/waitlist",
+  });
+  return Response.json({
+    ok: true,
+    newsletter:
+      outcome === "subscribed" || outcome === "confirm" ? outcome : "failed",
+  });
 }

@@ -31,7 +31,7 @@ export default function PrivacyPage() {
       <section className="bg-parchment-white py-16 sm:py-20">
         <Prose>
           <p className="font-mono text-caption uppercase text-fog">
-            Last updated November 16, 2026
+            Last updated December 4, 2026
           </p>
 
           <Lead>
@@ -53,11 +53,14 @@ export default function PrivacyPage() {
             <LI>
               Information you give us. If you join the Crucible or hosted
               rightmodeler agent waitlist, we collect your email address. If you
-              send feedback, we collect your email address and your message. If
-              you have a coding agent send it for you, we collect the message
-              and, when the agent adds them, its name, the rightmodeler version,
-              a line of context such as the command that ran, and an email
-              address for a reply.
+              subscribe to the rightmodeler newsletter, in the footer or with
+              the box on the waitlist form, we collect your email address and
+              pass your IP address to our newsletter service, which uses it only
+              to limit repeated signups. If you send feedback, we collect your
+              email address and your message. If you have a coding agent send it
+              for you, we collect the message and, when the agent adds them, its
+              name, the rightmodeler version, a line of context such as the
+              command that ran, and an email address for a reply.
             </LI>
             <LI>
               Information collected automatically. We use Vercel Analytics to
@@ -72,6 +75,10 @@ export default function PrivacyPage() {
             <LI>
               To send you the note you asked for when you joined a waitlist.
             </LI>
+            <LI>
+              To send you the rightmodeler newsletter, if you subscribed. Every
+              issue has an unsubscribe link.
+            </LI>
             <LI>To read, and usually answer, the feedback you send us.</LI>
             <LI>
               To understand which pages are useful so we can improve the site.
@@ -85,16 +92,21 @@ export default function PrivacyPage() {
           <H2>Where it lives</H2>
           <P>
             Waitlist and feedback submissions are delivered by Resend as email
-            to the founding team&rsquo;s inboxes. We do not run a separate
-            marketing database today. The site itself is hosted on Vercel, whose
-            infrastructure processes requests in order to serve these pages.
+            to the founding team&rsquo;s inboxes. Newsletter subscriptions are
+            kept by our newsletter service at newsletter.aakashharish.com, which
+            stores them in MongoDB Atlas and sends each issue through Amazon
+            SES. The site itself is hosted on Vercel, whose infrastructure
+            processes requests in order to serve these pages.
           </P>
 
           <H2>Third parties</H2>
           <P>
-            Two services process data on our behalf: Vercel (hosting and
-            anonymized analytics) and Resend (email delivery for waitlist and
-            feedback submissions). Links that leave this site, to GitHub or
+            These services process data on our behalf: Vercel (hosting for this
+            site and our newsletter service, and anonymized analytics), Resend
+            (email delivery for waitlist and feedback submissions), MongoDB
+            Atlas (storage for newsletter subscriptions), Amazon SES (newsletter
+            delivery), and Upstash (signup limits and background jobs for the
+            newsletter service). Links that leave this site, to GitHub or
             LinkedIn for example, are governed by those sites&rsquo; own
             policies.
           </P>
