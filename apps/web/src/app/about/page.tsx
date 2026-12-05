@@ -17,7 +17,7 @@ export const metadata: Metadata = pageMetadata({
 const FAQ: FaqItem[] = [
   {
     q: "What is rightmodeler?",
-    a: "An open-source project from ELM-OS, working toward production AI systems that maintain and optimize themselves. It starts with a validation framework for model swaps: the rightmodeler CLI validates swaps to cheaper or newer models on your production traces and opens each one that clears every release gate as a draft pull request that changes only model identifiers, for a person to review and merge.",
+    a: "An open-source project from ELM-OS, working toward production AI systems that maintain and optimize themselves. It starts with a validation framework for model swaps: the rightmodeler CLI validates swaps to cheaper or newer models on your production traces and opens each one that clears every release gate, and does not cost more, as a draft pull request that changes only model identifiers, for a person to review and merge.",
   },
   {
     q: "Is it open source?",
