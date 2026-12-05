@@ -11,6 +11,7 @@ export const TRACE_SOURCES = [
   "Helicone",
   "W&B Weave",
   "Bifrost",
+  "Crucible",
 ] as const;
 
 export const ILLUSTRATIVE_SCORECARD = {
