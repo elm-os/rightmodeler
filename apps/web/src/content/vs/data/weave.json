@@ -178,7 +178,7 @@
         },
         {
           "q": "Does rightmodeler connect to my W&B account?",
-          "a": "No. Your W&B key is used by the export you run yourself. Once the calls are on disk rightmodeler runs against them offline, and its model calls use the key for the OpenAI-compatible endpoint you replay through. Recorded inputs and outputs leave your machine only during the run, for replay and judging, to that endpoint, under your key. An external evaluator, if you name one, receives what it scores. End-to-end confirmation on the Vercel Sandbox backend runs cases in your own Vercel project."
+          "a": "No. Your W&B key is used by the export you run yourself. Once the calls are on disk rightmodeler runs against them offline, and its model calls use the key for the OpenAI-compatible endpoint you replay through. Recorded inputs and outputs leave your machine only during the run, for replay and judging, to that endpoint, under your key. For a candidate that costs more than the current model, the recorded request also goes to the judge, which is asked which answer it prefers for the request. An external evaluator, if you name one, receives what it scores. End-to-end confirmation on the Vercel Sandbox backend runs cases in your own Vercel project."
         },
         {
           "q": "Is this a comparison with all of Weights & Biases?",

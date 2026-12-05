@@ -33,7 +33,7 @@
         "heading": "rightmodeler: the model behind each call site in your code",
         "items": [
           "Starts from traces you export, including Langfuse, Braintrust, LangSmith, and OpenInference, and the repository that produced them. Each traced case is tied to the call site in your code it came from and replayed only there; a case that cannot be tied to a single call site is left out of the replay sample.",
-          "Candidates are models from your configured provider's live catalog that cost less than the one a step runs today.",
+          "Candidates are models from your configured provider's live catalog that cost less than the one a step runs today by default, or, with --include-newer, newer models at any price; one that costs more is report only.",
           "Each candidate is judged against the output you already accepted for that exact step. Verdicts carry reference agreement, sample size, and abstentions, and a winner must clear the quality floor on held-out cases.",
           "A swap that feeds later model steps must be confirmed end to end in a sandbox before a pull request opens, and a swap that clears every release gate becomes a draft pull request that changes only model identifiers; a human reviews and merges it."
         ]
@@ -102,7 +102,7 @@
         {
           "scenario": "A cheaper model scores near the top of your Optima benchmark, and your provider serves it.",
           "winner": "both",
-          "why": "Optima tells you it does your kind of task well. Name its ID with --candidate and the CLI tests it at the call sites your traces came from, whatever its release date, as long as it costs less than the model a step runs today. One is evidence about the task; the other is evidence about each line of code that would change."
+          "why": "Optima tells you it does your kind of task well. Name its ID with --candidate and the CLI tests it at the call sites your traces came from, at any price and whatever its release date. If it costs more than the model a step runs today at list price, it is report only: the report shows its evidence, and apply does not open a pull request for it. One is evidence about the task; the other is evidence about each line of code that would change."
         }
       ]
     },
@@ -111,7 +111,7 @@
       "heading": "Test an Optima pick at each call site",
       "intro": "There is no integration; the handoff is a model ID you copy.",
       "paragraphs": [
-        "Pass each model your Optima leaderboard ranked well with its own --candidate flag, spelled the way your provider's catalog spells it, and point the CLI at your recorded traces. The CLI tests every model you name and no others, whatever its release date, wherever it costs less than a step's current model, and each result comes back with its sample size and any abstentions.",
+        "Pass each model your Optima leaderboard ranked well with its own --candidate flag, spelled the way your provider's catalog spells it, and point the CLI at your recorded traces. The CLI tests every model you name and no others, whatever its release date, and each result comes back with its sample size and any abstentions. Models you name with --candidate are tested at any price. One that costs more than the current model at list price is report only: the report shows its evidence, and apply does not open a pull request for it.",
         "The run happens on your machine with your own provider key. There is no rightmodeler server, no account with us, and no telemetry, and the CLI is never in your request path."
       ],
       "commands": [

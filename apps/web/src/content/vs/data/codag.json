@@ -115,7 +115,7 @@
         },
         {
           "q": "What leaves my machine with each?",
-          "a": "Per Codag's privacy docs, model traffic goes from a local proxy straight to your provider, and eligible tool output plus minimal task context is sent to Codag's service, processed transiently, and not retained; source code, diffs, and configuration are never sent. rightmodeler has no server, account, or telemetry, but its replays send each step's recorded inputs, and the recorded output for judging, to the model provider you configure, under your own key."
+          "a": "Per Codag's privacy docs, model traffic goes from a local proxy straight to your provider, and eligible tool output plus minimal task context is sent to Codag's service, processed transiently, and not retained; source code, diffs, and configuration are never sent. rightmodeler has no server, account, or telemetry, but its replays send each step's recorded inputs, and the recorded output for judging, to the model provider you configure, under your own key. For a candidate that costs more than the current model, the recorded request also goes to the judge, which is asked which answer it prefers for the request."
         },
         {
           "q": "Where do Codag's savings numbers come from?",

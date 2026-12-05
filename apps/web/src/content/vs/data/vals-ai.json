@@ -38,7 +38,7 @@
         "heading": "rightmodeler: your stack, measured on your own traces",
         "items": [
           "No benchmark to choose or build: the reference for each step is the output your agent already produced and you accepted.",
-          "Candidates are models from your configured provider's live catalog that cost less than the one each step runs today.",
+          "Candidates are models from your configured provider's live catalog that cost less than the one each step runs today by default, or, with --include-newer, newer models at any price; one that costs more is report only.",
           "Each verdict carries reference agreement, sample size, and abstentions, and a candidate must clear the quality floor on held-out cases before it is recommended.",
           "A swap that clears every release gate goes into a draft pull request that changes only model identifiers; a human reviews and merges it."
         ]
@@ -102,7 +102,7 @@
         {
           "scenario": "A cheaper model climbs a Vals leaderboard in your domain, and your provider serves it.",
           "winner": "both",
-          "why": "Vals tells you it performs well on expert tasks like yours. Name its ID with --candidate and the CLI tests it on your own traces, whatever its release date, as long as it costs less than the model a step runs today. One is evidence about the field; the other is evidence about your workload."
+          "why": "Vals tells you it performs well on expert tasks like yours. Name its ID with --candidate and the CLI tests it on your own traces, at any price and whatever its release date. If it costs more than the model a step runs today at list price, it is report only: the report shows its evidence, and apply does not open a pull request for it. One is evidence about the field; the other is evidence about your workload."
         }
       ]
     },
@@ -111,7 +111,7 @@
       "heading": "Test a leaderboard pick on your own traces",
       "intro": "There is no integration; the handoff is a model ID you copy.",
       "paragraphs": [
-        "Pass each model a Vals leaderboard flagged with its own --candidate flag, spelled the way your provider's catalog spells it, and point the CLI at your recorded traces. The CLI tests every model you name and no others, whatever its release date, wherever it costs less than a step's current model, and each result comes back with its sample size and any abstentions.",
+        "Pass each model a Vals leaderboard flagged with its own --candidate flag, spelled the way your provider's catalog spells it, and point the CLI at your recorded traces. The CLI tests every model you name and no others, whatever its release date, and each result comes back with its sample size and any abstentions. Models you name with --candidate are tested at any price. One that costs more than the current model at list price is report only: the report shows its evidence, and apply does not open a pull request for it.",
         "The run happens on your machine with your own provider key. There is no rightmodeler server, no account with us, and no telemetry, and the CLI is never in your request path."
       ],
       "commands": [
