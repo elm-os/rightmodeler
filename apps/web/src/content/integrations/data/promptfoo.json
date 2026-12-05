@@ -83,6 +83,10 @@
       "a": "Pass --evaluator promptfoo, --evaluator-config with the path to your assertions file, and at least one --evaluator-scorer naming a metric the file carries. Add --evaluator-gate-metric when you configure more than one scorer, and --evaluator-command when promptfoo is not on your PATH under that name. The API, key, and project options are rejected with promptfoo, because it runs locally."
     },
     {
+      "q": "Which file do I pass with --traces?",
+      "a": "The model calls your app already recorded, in any format on the integrations hub, such as OpenTelemetry GenAI spans, AI SDK telemetry exported as OTLP JSON, a LangSmith or Langfuse export, or a JSONL log you write in the shape the OpenAI SDK page shows. rightmodeler detects the format from the content, every file in a --traces directory must use the same one, and each replayed call needs its prompt, output and token usage. promptfoo is the grader here, not the trace source."
+    },
+    {
       "q": "Can I use npx promptfoo as the command?",
       "a": "No. --evaluator-command takes one path or one command on your PATH, so npx promptfoo does not fit. Install it with npm install -g promptfoo@0.123.1, or pass the path to a project-local binary such as ./node_modules/.bin/promptfoo."
     },

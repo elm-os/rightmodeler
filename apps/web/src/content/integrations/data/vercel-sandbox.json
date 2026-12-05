@@ -83,6 +83,10 @@
       "a": "No. The Vercel AI Gateway is a model route: it serves the replay and judge calls when you pass its base URL. Vercel Sandbox is where the confirm stage runs your app. You can use them together, as the live runs did, or pair the sandbox with any HTTPS, OpenAI-compatible provider."
     },
     {
+      "q": "Which file do I pass with --traces?",
+      "a": "The model calls your app already recorded, in any format on the integrations hub, such as OpenTelemetry GenAI spans, AI SDK telemetry exported as OTLP JSON, a LangSmith or Langfuse export, or a JSONL log you write in the shape the OpenAI SDK page shows. rightmodeler detects the format from the content, every file in a --traces directory must use the same one, and each replayed call needs its prompt, output and token usage. Vercel Sandbox is the execution backend here, not the trace source."
+    },
+    {
       "q": "Does my model API key enter the sandbox?",
       "a": "No. The host puts the credential only in the sandbox's network policy, and the platform firewall adds it to requests for the provider host on their way out. Your app sends a placeholder key, which the proxy inside the sandbox drops before forwarding."
     },

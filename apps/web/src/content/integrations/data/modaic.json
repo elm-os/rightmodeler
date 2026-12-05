@@ -74,6 +74,10 @@
       "a": "Side by side, yes; as an evaluator, no. The CLI has no Modaic evaluator yet. Modaic can keep running the decisions it calibrates while rightmodeler validates cheaper or newer models for your agent offline. To grade replays today, use the built-in judge or pass --evaluator braintrust, langfuse, langsmith, or promptfoo."
     },
     {
+      "q": "Which file do I pass with --traces?",
+      "a": "The model calls your app already recorded, in any format on the integrations hub, such as OpenTelemetry GenAI spans, AI SDK telemetry exported as OTLP JSON, a LangSmith or Langfuse export, or a JSONL log you write in the shape the OpenAI SDK page shows. rightmodeler detects the format from the content, every file in a --traces directory must use the same one, and each replayed call needs its prompt, output and token usage. Modaic is a planned evaluator here, not the trace source."
+    },
+    {
       "q": "Why Modaic's hosted API and not its open-source SDK?",
       "a": "Because that is where Modaic's judging happens. Per its code, the open-source SDK requests Modaic's judge runs and confidence scores from Modaic's hosted service, and alignment runs only there; on its own, it is a DSPy program without those features. The plan calls the hosted API with your Modaic account so the grade comes from the judge you actually keep in Modaic."
     },

@@ -79,6 +79,10 @@
       "a": "No. rightmodeler needs an OpenAI-compatible base URL and a key variable name; a LiteLLM proxy is one option, OpenRouter and the Vercel AI Gateway are others. Choose the route you already fund and operate."
     },
     {
+      "q": "Which file do I pass with --traces?",
+      "a": "The model calls your app already recorded, in any format on the integrations hub, such as OpenTelemetry GenAI spans, AI SDK telemetry exported as OTLP JSON, a LangSmith or Langfuse export, or a JSONL log you write in the shape the OpenAI SDK page shows. rightmodeler detects the format from the content, every file in a --traces directory must use the same one, and each replayed call needs its prompt, output and token usage. LiteLLM is the replay route here, not the trace source."
+    },
+    {
       "q": "Can rightmodeler ingest my LiteLLM proxy logs?",
       "a": "Not directly. There is no LiteLLM trace adapter. The supported paths for that traffic are OpenTelemetry GenAI spans, read by the OTel adapter, or a per-call JSONL log in the OpenAI SDK shape, read by that adapter."
     },

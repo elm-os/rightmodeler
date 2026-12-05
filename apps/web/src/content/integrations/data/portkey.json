@@ -84,6 +84,10 @@
       "a": "x-portkey-provider: openai and x-portkey-custom-host set to the upstream's OpenAI-compatible base URL, each passed with --header. The key comes from --api-key-env; authorization cannot be passed as a header. Portkey has no server-side configuration for this, so the headers are the whole setup."
     },
     {
+      "q": "Which file do I pass with --traces?",
+      "a": "The model calls your app already recorded, in any format on the integrations hub, such as OpenTelemetry GenAI spans, AI SDK telemetry exported as OTLP JSON, a LangSmith or Langfuse export, or a JSONL log you write in the shape the OpenAI SDK page shows. rightmodeler detects the format from the content, every file in a --traces directory must use the same one, and each replayed call needs its prompt, output and token usage. Portkey is the replay route here, not the trace source."
+    },
+    {
       "q": "Why not use Portkey's openrouter provider?",
       "a": "Because it rewrites requests and does not serve the model catalog, so the shortlist would have nothing to build from. Use x-portkey-provider: openai with x-portkey-custom-host: https://openrouter.ai/api/v1 instead, which passes the catalog through and forwards the request fields rightmodeler sends. The live acceptance used Vercel AI Gateway as the upstream."
     },

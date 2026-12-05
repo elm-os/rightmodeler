@@ -83,6 +83,10 @@
       "a": "Only if you choose it as the replay route. rightmodeler takes whatever OpenAI-compatible base URL you pass, so the Vercel AI Gateway or your own LiteLLM proxy work the same way. What it always needs is a catalog at /models and a chat endpoint at /chat/completions."
     },
     {
+      "q": "Which file do I pass with --traces?",
+      "a": "The model calls your app already recorded, in any format on the integrations hub, such as OpenTelemetry GenAI spans, AI SDK telemetry exported as OTLP JSON, a LangSmith or Langfuse export, or a JSONL log you write in the shape the OpenAI SDK page shows. rightmodeler detects the format from the content, every file in a --traces directory must use the same one, and each replayed call needs its prompt, output and token usage. OpenRouter is the replay route here, not the trace source."
+    },
+    {
       "q": "Why replay through OpenRouter?",
       "a": "The shortlist needs one live catalog with prices, context lengths, and capability flags across model families, and the judge needs a family outside both the candidate's and the incumbent's. One OpenAI-compatible endpoint and one key cover all of that; a drawer of per-provider keys covers almost none of it."
     },

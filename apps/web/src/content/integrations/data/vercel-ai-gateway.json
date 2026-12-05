@@ -33,19 +33,19 @@
     }
   ],
   "setup": {
-    "intro": "Use a Vercel AI Gateway key with credits, exported by you and named on the command line. Project the spend with estimate before the first paid call, then cap the real run.",
+    "intro": "Use a Vercel AI Gateway key with credits, exported by you and named on the command line. Project the spend with estimate before the first paid call, then cap the real run. The file you pass with --traces is your app's own recorded telemetry, such as AI SDK spans exported as OTLP JSON; the Gateway's exports hold no prompts.",
     "commands": [
       {
         "comment": "# replay and judge calls bill to your Gateway credits",
         "command": "export AI_GATEWAY_API_KEY=..."
       },
       {
-        "comment": "# project the replay spend before anything is billed",
-        "command": "npx rightmodeler estimate --traces ./traces/spans.json --base-url https://ai-gateway.vercel.sh/v1 --api-key-env AI_GATEWAY_API_KEY"
+        "comment": "# project the spend; the trace file is your app's AI SDK telemetry, not a Gateway export",
+        "command": "npx rightmodeler estimate --traces ./traces/ai-sdk-spans.jsonl --base-url https://ai-gateway.vercel.sh/v1 --api-key-env AI_GATEWAY_API_KEY"
       },
       {
         "comment": "# then run the pipeline under a hard spend cap",
-        "command": "npx rightmodeler init --traces ./traces/spans.json --base-url https://ai-gateway.vercel.sh/v1 --api-key-env AI_GATEWAY_API_KEY --max-cost-usd 25"
+        "command": "npx rightmodeler init --traces ./traces/ai-sdk-spans.jsonl --base-url https://ai-gateway.vercel.sh/v1 --api-key-env AI_GATEWAY_API_KEY --max-cost-usd 25"
       }
     ]
   },
@@ -75,12 +75,17 @@
     "A model the catalog publishes with no pricing cannot be shortlisted, and a step whose current model is missing from the catalog abstains rather than being compared against a guess.",
     "A cheaper candidate is not automatically a recommendation. Capabilities are filtered first, a case whose position-swapped verdicts disagree counts as a failure, thin evidence ends in abstention, and the winner has to clear the quality floor on held-out cases.",
     "One replay endpoint is configured per run. The Gateway, OpenRouter, and a LiteLLM proxy are all OpenAI-compatible routes rightmodeler accepts; it does not mix keys within a run.",
-    "rightmodeler runs offline on traces you provide and is never a runtime gateway or a hop in your production request path. Step inputs and recorded outputs still leave your machine for the Gateway when a validation run calls a model."
+    "rightmodeler runs offline on traces you provide and is never a runtime gateway or a hop in your production request path. Step inputs and recorded outputs still leave your machine for the Gateway when a validation run calls a model.",
+    "The Gateway is the replay endpoint and the price catalog here, not a trace source. Per Vercel's docs, its trace drains and request logs record request metadata without prompt or completion content, so the file you pass with --traces comes from your app's own telemetry."
   ],
   "faq": [
     {
       "q": "Do I need a Vercel AI Gateway account?",
       "a": "Only if you choose it as the replay route. rightmodeler takes whatever OpenAI-compatible base URL you pass, so OpenRouter or your own LiteLLM proxy work the same way. What it always needs is a catalog at /models and a chat endpoint at /chat/completions."
+    },
+    {
+      "q": "Which file do I pass with --traces?",
+      "a": "The traces your app recorded, not anything the Gateway exports. Per Vercel's docs, AI Gateway trace drains and request logs carry request metadata such as the model, tokens, cost and status, without prompt or completion content, and replay needs the recorded conversation and output. With the AI SDK, keep recordInputs and recordOutputs on and export its telemetry as OTLP JSON through an OpenTelemetry Collector's file exporter: on AI SDK 7, registerTelemetry(new OpenTelemetry()), with OpenTelemetry imported from @ai-sdk/otel, writes GenAI spans, and LegacyOpenTelemetry writes ai.* spans. Register one, not both, because an export that holds both dialects is ambiguous. Any format on the integrations hub works, and an app that records no prompts can write reference cases as the JSONL log the OpenAI SDK page describes."
     },
     {
       "q": "Why replay through the Gateway?",
@@ -103,6 +108,6 @@
       "a": "No. The pull request changes a model identifier, not a route. The Gateway is the test bench for the replays; you can serve an approved model through whichever provider or gateway fits your application."
     }
   ],
-  "related": ["openrouter", "litellm", "otel"],
+  "related": ["openrouter", "litellm", "otel", "vercel-ai-sdk", "openai-sdk"],
   "cta": "github"
 }
