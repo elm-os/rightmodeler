@@ -180,7 +180,8 @@ rightmodeler reads the traces your stack already records, such as OpenTelemetry 
 spans, exports from tracing and evaluation platforms, gateway request logs and
 coding-agent sessions. It detects the format from the content, and every replayed call
 needs its recorded token usage. A gateway whose request logs hold no prompts, such as
-Vercel AI Gateway, is not a trace source: pass the telemetry your app recorded instead.
+Vercel AI Gateway's per Vercel's docs, is not a trace source: pass the telemetry your
+app recorded instead.
 
 - `--traces <path>` takes a file or a directory. Every trace file in a directory must
   use the same format.
