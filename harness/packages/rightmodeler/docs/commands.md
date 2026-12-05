@@ -55,6 +55,10 @@ Options:
   --matchers <path>                   declarative matcher definitions JSON file
   --include-free                      include zero-priced models in candidate
                                       shortlists
+  --include-newer                     also shortlist models released after the
+                                      recorded model, at any price; one that
+                                      costs more is report only and never opened
+                                      as a pull request
   --released-since <date-or-days>     shortlist only models released on or after
                                       this UTC date (YYYY-MM-DD) or this many
                                       days before the shortlist is planned
@@ -63,9 +67,11 @@ Options:
                                       before this UTC date (YYYY-MM-DD); alone,
                                       it ends a 90-day window
   --candidate <id>                    replay this catalog model instead of the
-                                      automatic shortlist, in each family where
-                                      it is cheaper than the recorded models and
-                                      fits every call site (repeatable)
+                                      automatic shortlist, at any price or
+                                      release date, in each family where it fits
+                                      every call site; one that costs more than
+                                      the recorded model is report only
+                                      (repeatable)
   --modeb-config <path>               versioned Mode B runtime configuration
                                       JSON file
   --base-url <url>                    OpenAI-compatible provider base URL
@@ -137,6 +143,10 @@ Options:
   --matchers <path>                   declarative matcher definitions JSON file
   --include-free                      include zero-priced models in candidate
                                       shortlists
+  --include-newer                     also shortlist models released after the
+                                      recorded model, at any price; one that
+                                      costs more is report only and never opened
+                                      as a pull request
   --released-since <date-or-days>     shortlist only models released on or after
                                       this UTC date (YYYY-MM-DD) or this many
                                       days before the shortlist is planned
@@ -145,9 +155,11 @@ Options:
                                       before this UTC date (YYYY-MM-DD); alone,
                                       it ends a 90-day window
   --candidate <id>                    replay this catalog model instead of the
-                                      automatic shortlist, in each family where
-                                      it is cheaper than the recorded models and
-                                      fits every call site (repeatable)
+                                      automatic shortlist, at any price or
+                                      release date, in each family where it fits
+                                      every call site; one that costs more than
+                                      the recorded model is report only
+                                      (repeatable)
   --modeb-config <path>               versioned Mode B runtime configuration
                                       JSON file
   --base-url <url>                    OpenAI-compatible provider base URL
@@ -214,6 +226,10 @@ Options:
   --matchers <path>                declarative matcher definitions JSON file
   --include-free                   include zero-priced models in candidate
                                    shortlists
+  --include-newer                  also shortlist models released after the
+                                   recorded model, at any price; one that costs
+                                   more is report only and never opened as a
+                                   pull request
   --released-since <date-or-days>  shortlist only models released on or after
                                    this UTC date (YYYY-MM-DD) or this many days
                                    before the shortlist is planned (180d); 90d
@@ -222,9 +238,10 @@ Options:
                                    this UTC date (YYYY-MM-DD); alone, it ends a
                                    90-day window
   --candidate <id>                 replay this catalog model instead of the
-                                   automatic shortlist, in each family where it
-                                   is cheaper than the recorded models and fits
-                                   every call site (repeatable)
+                                   automatic shortlist, at any price or release
+                                   date, in each family where it fits every call
+                                   site; one that costs more than the recorded
+                                   model is report only (repeatable)
   --modeb-config <path>            versioned Mode B runtime configuration JSON
                                    file
   -h, --help                       display help for command
@@ -242,6 +259,10 @@ Options:
   --matchers <path>                declarative matcher definitions JSON file
   --include-free                   include zero-priced models in candidate
                                    shortlists
+  --include-newer                  also shortlist models released after the
+                                   recorded model, at any price; one that costs
+                                   more is report only and never opened as a
+                                   pull request
   --released-since <date-or-days>  shortlist only models released on or after
                                    this UTC date (YYYY-MM-DD) or this many days
                                    before the shortlist is planned (180d); 90d
@@ -250,9 +271,10 @@ Options:
                                    this UTC date (YYYY-MM-DD); alone, it ends a
                                    90-day window
   --candidate <id>                 replay this catalog model instead of the
-                                   automatic shortlist, in each family where it
-                                   is cheaper than the recorded models and fits
-                                   every call site (repeatable)
+                                   automatic shortlist, at any price or release
+                                   date, in each family where it fits every call
+                                   site; one that costs more than the recorded
+                                   model is report only (repeatable)
   --modeb-config <path>            versioned Mode B runtime configuration JSON
                                    file
   -h, --help                       display help for command
@@ -270,6 +292,10 @@ Options:
   --matchers <path>                declarative matcher definitions JSON file
   --include-free                   include zero-priced models in candidate
                                    shortlists
+  --include-newer                  also shortlist models released after the
+                                   recorded model, at any price; one that costs
+                                   more is report only and never opened as a
+                                   pull request
   --released-since <date-or-days>  shortlist only models released on or after
                                    this UTC date (YYYY-MM-DD) or this many days
                                    before the shortlist is planned (180d); 90d
@@ -278,9 +304,10 @@ Options:
                                    this UTC date (YYYY-MM-DD); alone, it ends a
                                    90-day window
   --candidate <id>                 replay this catalog model instead of the
-                                   automatic shortlist, in each family where it
-                                   is cheaper than the recorded models and fits
-                                   every call site (repeatable)
+                                   automatic shortlist, at any price or release
+                                   date, in each family where it fits every call
+                                   site; one that costs more than the recorded
+                                   model is report only (repeatable)
   --modeb-config <path>            versioned Mode B runtime configuration JSON
                                    file
   -h, --help                       display help for command
@@ -298,6 +325,10 @@ Options:
   --matchers <path>                declarative matcher definitions JSON file
   --include-free                   include zero-priced models in candidate
                                    shortlists
+  --include-newer                  also shortlist models released after the
+                                   recorded model, at any price; one that costs
+                                   more is report only and never opened as a
+                                   pull request
   --released-since <date-or-days>  shortlist only models released on or after
                                    this UTC date (YYYY-MM-DD) or this many days
                                    before the shortlist is planned (180d); 90d
@@ -306,9 +337,10 @@ Options:
                                    this UTC date (YYYY-MM-DD); alone, it ends a
                                    90-day window
   --candidate <id>                 replay this catalog model instead of the
-                                   automatic shortlist, in each family where it
-                                   is cheaper than the recorded models and fits
-                                   every call site (repeatable)
+                                   automatic shortlist, at any price or release
+                                   date, in each family where it fits every call
+                                   site; one that costs more than the recorded
+                                   model is report only (repeatable)
   --modeb-config <path>            versioned Mode B runtime configuration JSON
                                    file
   -h, --help                       display help for command
@@ -326,6 +358,10 @@ Options:
   --matchers <path>                declarative matcher definitions JSON file
   --include-free                   include zero-priced models in candidate
                                    shortlists
+  --include-newer                  also shortlist models released after the
+                                   recorded model, at any price; one that costs
+                                   more is report only and never opened as a
+                                   pull request
   --released-since <date-or-days>  shortlist only models released on or after
                                    this UTC date (YYYY-MM-DD) or this many days
                                    before the shortlist is planned (180d); 90d
@@ -334,9 +370,10 @@ Options:
                                    this UTC date (YYYY-MM-DD); alone, it ends a
                                    90-day window
   --candidate <id>                 replay this catalog model instead of the
-                                   automatic shortlist, in each family where it
-                                   is cheaper than the recorded models and fits
-                                   every call site (repeatable)
+                                   automatic shortlist, at any price or release
+                                   date, in each family where it fits every call
+                                   site; one that costs more than the recorded
+                                   model is report only (repeatable)
   --modeb-config <path>            versioned Mode B runtime configuration JSON
                                    file
   -h, --help                       display help for command
@@ -354,6 +391,10 @@ Options:
   --matchers <path>                   declarative matcher definitions JSON file
   --include-free                      include zero-priced models in candidate
                                       shortlists
+  --include-newer                     also shortlist models released after the
+                                      recorded model, at any price; one that
+                                      costs more is report only and never opened
+                                      as a pull request
   --released-since <date-or-days>     shortlist only models released on or after
                                       this UTC date (YYYY-MM-DD) or this many
                                       days before the shortlist is planned
@@ -362,9 +403,11 @@ Options:
                                       before this UTC date (YYYY-MM-DD); alone,
                                       it ends a 90-day window
   --candidate <id>                    replay this catalog model instead of the
-                                      automatic shortlist, in each family where
-                                      it is cheaper than the recorded models and
-                                      fits every call site (repeatable)
+                                      automatic shortlist, at any price or
+                                      release date, in each family where it fits
+                                      every call site; one that costs more than
+                                      the recorded model is report only
+                                      (repeatable)
   --modeb-config <path>               versioned Mode B runtime configuration
                                       JSON file
   --base-url <url>                    OpenAI-compatible provider base URL
@@ -430,6 +473,10 @@ Options:
   --matchers <path>                declarative matcher definitions JSON file
   --include-free                   include zero-priced models in candidate
                                    shortlists
+  --include-newer                  also shortlist models released after the
+                                   recorded model, at any price; one that costs
+                                   more is report only and never opened as a
+                                   pull request
   --released-since <date-or-days>  shortlist only models released on or after
                                    this UTC date (YYYY-MM-DD) or this many days
                                    before the shortlist is planned (180d); 90d
@@ -438,9 +485,10 @@ Options:
                                    this UTC date (YYYY-MM-DD); alone, it ends a
                                    90-day window
   --candidate <id>                 replay this catalog model instead of the
-                                   automatic shortlist, in each family where it
-                                   is cheaper than the recorded models and fits
-                                   every call site (repeatable)
+                                   automatic shortlist, at any price or release
+                                   date, in each family where it fits every call
+                                   site; one that costs more than the recorded
+                                   model is report only (repeatable)
   --modeb-config <path>            versioned Mode B runtime configuration JSON
                                    file
   -h, --help                       display help for command
@@ -458,6 +506,10 @@ Options:
   --matchers <path>                   declarative matcher definitions JSON file
   --include-free                      include zero-priced models in candidate
                                       shortlists
+  --include-newer                     also shortlist models released after the
+                                      recorded model, at any price; one that
+                                      costs more is report only and never opened
+                                      as a pull request
   --released-since <date-or-days>     shortlist only models released on or after
                                       this UTC date (YYYY-MM-DD) or this many
                                       days before the shortlist is planned
@@ -466,9 +518,11 @@ Options:
                                       before this UTC date (YYYY-MM-DD); alone,
                                       it ends a 90-day window
   --candidate <id>                    replay this catalog model instead of the
-                                      automatic shortlist, in each family where
-                                      it is cheaper than the recorded models and
-                                      fits every call site (repeatable)
+                                      automatic shortlist, at any price or
+                                      release date, in each family where it fits
+                                      every call site; one that costs more than
+                                      the recorded model is report only
+                                      (repeatable)
   --modeb-config <path>               versioned Mode B runtime configuration
                                       JSON file
   --base-url <url>                    OpenAI-compatible provider base URL
@@ -531,6 +585,10 @@ Options:
   --matchers <path>                declarative matcher definitions JSON file
   --include-free                   include zero-priced models in candidate
                                    shortlists
+  --include-newer                  also shortlist models released after the
+                                   recorded model, at any price; one that costs
+                                   more is report only and never opened as a
+                                   pull request
   --released-since <date-or-days>  shortlist only models released on or after
                                    this UTC date (YYYY-MM-DD) or this many days
                                    before the shortlist is planned (180d); 90d
@@ -539,9 +597,10 @@ Options:
                                    this UTC date (YYYY-MM-DD); alone, it ends a
                                    90-day window
   --candidate <id>                 replay this catalog model instead of the
-                                   automatic shortlist, in each family where it
-                                   is cheaper than the recorded models and fits
-                                   every call site (repeatable)
+                                   automatic shortlist, at any price or release
+                                   date, in each family where it fits every call
+                                   site; one that costs more than the recorded
+                                   model is report only (repeatable)
   --modeb-config <path>            versioned Mode B runtime configuration JSON
                                    file
   -h, --help                       display help for command
@@ -615,6 +674,10 @@ Options:
   --matchers <path>                declarative matcher definitions JSON file
   --include-free                   include zero-priced models in candidate
                                    shortlists
+  --include-newer                  also shortlist models released after the
+                                   recorded model, at any price; one that costs
+                                   more is report only and never opened as a
+                                   pull request
   --released-since <date-or-days>  shortlist only models released on or after
                                    this UTC date (YYYY-MM-DD) or this many days
                                    before the shortlist is planned (180d); 90d
@@ -623,9 +686,10 @@ Options:
                                    this UTC date (YYYY-MM-DD); alone, it ends a
                                    90-day window
   --candidate <id>                 replay this catalog model instead of the
-                                   automatic shortlist, in each family where it
-                                   is cheaper than the recorded models and fits
-                                   every call site (repeatable)
+                                   automatic shortlist, at any price or release
+                                   date, in each family where it fits every call
+                                   site; one that costs more than the recorded
+                                   model is report only (repeatable)
   --modeb-config <path>            versioned Mode B runtime configuration JSON
                                    file
   -h, --help                       display help for command

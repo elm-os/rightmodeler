@@ -2,6 +2,8 @@
 
 The default evaluator is the built-in judge selected from the configured provider catalog. Candidate and reference families are excluded when choosing the judge. The exclusion applies per replayed call site: when the call sites of one traced family use models of different vendors (for example `openai/...` and `anthropic/...`), each call site's cases are judged by a model from neither the candidate's model family nor that call site's. Confirmation judges the recorded final output, so its judge also comes from outside the final step's model family. In replay, when the recorded answer is one assistant message of text, the judge compares the candidate's answer with that text; any other recorded answer, such as one that calls tools, has parts other than text or holds several messages, is shown to the judge as recorded.
 
+The judge's preference, which the report shows for a candidate that costs more than the recorded model (see [Which models are tried](getting-started.md#which-models-are-tried)), is asked of the built-in judge only: under an external evaluator it is not measured and the report says so, and when an unreachable evaluator hands grading to the built-in judge, it is measured.
+
 An external evaluator is requested with `--evaluator <provider>` on `init`, `estimate`, `replay`, and `confirm`, where the provider is `braintrust`, `langfuse`, `langsmith`, or `promptfoo`. Every other `--evaluator-*` option is a usage error without `--evaluator`.
 
 ## Options shared by every provider

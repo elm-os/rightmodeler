@@ -108,6 +108,7 @@ interface PipelineCommandOptions {
   catalogReference?: string;
   policy?: string;
   includeFree?: boolean;
+  includeNewer?: boolean;
   releasedSince?: string;
   releasedUntil?: string;
   candidate?: string[];
@@ -303,6 +304,7 @@ export function createProgram(
             executedStages: [],
             verdicts: [],
             recommendationExists: false,
+            reportOnlyExists: false,
           }
         : runPipeline(options),
     );
@@ -769,6 +771,10 @@ function addPipelineOptions(
       "include zero-priced models in candidate shortlists",
     )
     .option(
+      "--include-newer",
+      "also shortlist models released after the recorded model, at any price; one that costs more is report only and never opened as a pull request",
+    )
+    .option(
       "--released-since <date-or-days>",
       "shortlist only models released on or after this UTC date (YYYY-MM-DD) or this many days before the shortlist is planned (180d); 90d when omitted",
     )
@@ -778,7 +784,7 @@ function addPipelineOptions(
     )
     .option(
       "--candidate <id>",
-      "replay this catalog model instead of the automatic shortlist, in each family where it is cheaper than the recorded models and fits every call site (repeatable)",
+      "replay this catalog model instead of the automatic shortlist, at any price or release date, in each family where it fits every call site; one that costs more than the recorded model is report only (repeatable)",
       collectOption,
     )
     .option(
@@ -950,15 +956,22 @@ function pipelineOptions(
     local.releasedSince !== undefined || local.releasedUntil !== undefined;
   if (
     local.approvedRun !== undefined &&
-    (releaseWindowFlags || local.candidate !== undefined)
+    (releaseWindowFlags ||
+      local.candidate !== undefined ||
+      local.includeNewer === true)
   ) {
     throw invalidOption(
-      "--approved-run replays the approved model only; remove --candidate, --released-since and --released-until",
+      "--approved-run replays the approved model only; remove --candidate, --include-newer, --released-since and --released-until",
     );
   }
   if (local.candidate !== undefined && releaseWindowFlags) {
     throw invalidOption(
       "--candidate tries the models it names whatever their release date; remove --released-since and --released-until, or remove --candidate",
+    );
+  }
+  if (local.candidate !== undefined && local.includeNewer === true) {
+    throw invalidOption(
+      "--candidate tries the models it names at any price and release date; remove --include-newer, or remove --candidate",
     );
   }
   const maxCostUsd =
@@ -1106,6 +1119,7 @@ function pipelineOptions(
     catalogReference: local.catalogReference,
     policyFilePath: local.policy,
     includeFreeModels: local.includeFree,
+    includeNewer: local.includeNewer,
     releasedSince: local.releasedSince,
     releasedUntil: local.releasedUntil,
     namedCandidates: local.candidate,
@@ -1515,6 +1529,7 @@ const PIPELINE_ARG_OPTIONS = [
   { flag: "--catalog-reference", key: "catalogReference", kind: "reference" },
   { flag: "--policy", key: "policy", kind: "path" },
   { flag: "--include-free", key: "includeFree", kind: "flag" },
+  { flag: "--include-newer", key: "includeNewer", kind: "flag" },
   { flag: "--released-since", key: "releasedSince", kind: "value" },
   { flag: "--released-until", key: "releasedUntil", kind: "value" },
   { flag: "--candidate", key: "candidate", kind: "repeated" },

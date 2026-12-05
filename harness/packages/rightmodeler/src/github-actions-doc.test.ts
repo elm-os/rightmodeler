@@ -481,6 +481,31 @@ describe.skipIf(linuxRunnerOnly)("exit mapping", () => {
     ]);
   });
 
+  it("init 0 with a report-only result reports no recommendation", async () => {
+    const result = await runStep("init", "init", {
+      scenario: {
+        init: {
+          exit: 0,
+          stdout:
+            warning(
+              "report_only_candidate",
+              "Family summarize: acme/max-1 costs more than the recorded model acme/large-1 (3 vs 1.5 USD per million tokens); it is replayed, judged and reported, and rightmodeler will not open a pull request for it.",
+            ) +
+            jsonLine({
+              event: "result",
+              result: { recommendationExists: false, reportOnlyExists: true },
+            }),
+        },
+      },
+    });
+    expect(result.code, diagnostic(result)).toBe(0);
+    expect(result.outputs).toEqual({ recommendation: "false" });
+    expect(result.stdout).not.toContain("A swap that cleared every gate");
+    expect(result.stdout).toContain(
+      "::warning title=rightmodeler report_only_candidate::Family summarize: acme/max-1 costs more",
+    );
+  });
+
   it("init 2 fails and annotates the error with its remedy", async () => {
     const result = await runStep("init", "init", {
       scenario: {

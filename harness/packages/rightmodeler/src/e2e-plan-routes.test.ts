@@ -25,10 +25,13 @@ import {
 import { hermeticPath } from "./test-utils/fake-cli.js";
 import {
   allFileText,
+  divergentAnswers,
+  divergentCounts,
   execFileAsync,
   fixtureCopy,
   langgraphFixtureCopy,
   lastStderrEvent,
+  markDivergentAnswers,
   narrowDemoFixtureForApply,
   readStageArtifact,
   type RecordingStubProvider,
@@ -1236,6 +1239,107 @@ describe("built CLI through plan routes", () => {
         expect(argv!.at(-2)).toBe("--json-schema");
         expect(JSON.parse(argv!.at(-1)!)).toEqual(verdictSchema);
       }
+    } finally {
+      await stub.close();
+    }
+  }, 180_000);
+
+  it("asks the judge's preference through claude-login on the cases its gate judge did not find equivalent", async () => {
+    const { root, repo } = await fixtureCopy("plan-preference");
+    const traces = await markDivergentAnswers(
+      root,
+      await narrowDemoFixtureForApply(root, repo, "acme/small-1"),
+    );
+    const stub = await startStub();
+    try {
+      const result = await runCli(
+        [
+          "init",
+          "--traces",
+          traces,
+          "--judge-route",
+          "claude-login",
+          "--base-url",
+          `http://127.0.0.1:${stub.port}/v1`,
+          "--api-key-env",
+          apiKeyEnv,
+          "--candidate",
+          "acme/max-1",
+          "--output",
+          "json",
+          "--repo",
+          repo,
+        ],
+        { env: planEnv(root, "plan-preference") },
+      );
+
+      expect(result.code, result.stderr).toBe(0);
+      expect(warningMessages(result.stderr, "report_only_candidate")).toEqual([
+        "Family summarize: acme/max-1 costs more than the recorded model acme/small-1 (3 vs 0.35 USD per million tokens); it is replayed, judged and reported, and rightmodeler will not open a pull request for it.",
+      ]);
+      const storeRoot = join(repo, ".rightmodeler");
+      const ledger = await readLedger(new FsStore(storeRoot), "project");
+      expect(spendProviders(ledger)).toEqual({
+        candidates: ["configured-provider"],
+        judge: ["claude-login"],
+      });
+      expect(judgeFailureKinds(ledger)).toEqual([]);
+      expect(ledger.preferences).toHaveLength(divergentAnswers);
+      expect(
+        new Set(ledger.preferences.map(({ judgeProvider }) => judgeProvider)),
+      ).toEqual(new Set(["claude-login"]));
+      expect(
+        ledger.spendEvents.filter(
+          ({ actor, provider, reconcilableTo }) =>
+            actor === "judge" &&
+            provider === "claude-login" &&
+            (reconcilableTo as Record<string, unknown> | null)?.purpose ===
+              "preference",
+        ),
+      ).toHaveLength(2 * divergentAnswers);
+      const preferenceCalls = modelCalls(
+        await stubRecords(root, "plan-preference"),
+      ).filter(({ argv }) => {
+        const schema = argv![argv!.indexOf("--json-schema") + 1];
+        return (
+          argv!.includes("--json-schema") &&
+          Object.hasOwn(JSON.parse(schema!).properties, "choice")
+        );
+      });
+      expect(preferenceCalls).toHaveLength(2 * divergentAnswers);
+      expect(
+        chatModels(stub).filter((model) => judgeModels.has(model)),
+      ).toEqual([]);
+
+      const { shortlist, holdout } = await divergentCounts(storeRoot);
+      const [family] = (
+        JSON.parse(result.stdout) as {
+          familyOutcomes: Array<{
+            preference?: unknown;
+            screening?: Array<{ preference?: unknown }>;
+          }>;
+        }
+      ).familyOutcomes;
+      expect(family?.preference).toMatchObject({
+        status: "measured",
+        split: "holdout",
+        asked: holdout.asked,
+        candidate: holdout.candidate,
+        noPreference: holdout.noPreference,
+        accepted: 0,
+        inconsistent: 0,
+        unanswered: 0,
+      });
+      expect(family?.screening?.[0]?.preference).toMatchObject({
+        status: "measured",
+        split: "shortlist",
+        asked: shortlist.asked,
+        candidate: shortlist.candidate,
+        noPreference: shortlist.noPreference,
+        accepted: 0,
+        inconsistent: 0,
+        unanswered: 0,
+      });
     } finally {
       await stub.close();
     }

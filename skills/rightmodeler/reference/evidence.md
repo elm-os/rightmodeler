@@ -154,8 +154,8 @@ bound to meet the quality floor.
 
 ## Candidate selection
 
-A step's shortlist holds the catalog models that cost less than its recorded model at a blended
-per-token price (input weighted three to one over output), support the tools, structured output,
+By default, a step's shortlist holds the catalog models that cost less than its recorded model at
+a blended per-token price (input weighted three to one over output), support the tools, structured output,
 context, and output length it needs, and pass the release policy's allow and deny lists;
 zero-priced models need `--include-free`. By default only models released on or after the UTC
 day 90 days before the shortlist is planned qualify, both window ends are inclusive UTC days, and
@@ -163,13 +163,28 @@ a model with no release date is left out while a window applies. `--released-sin
 `--released-until` move the window. Inside the window, models are ranked cheapest first, a model
 placed behind any model that costs no more and is no older, and `shortlistTop` keeps the first
 ones. When the catalog's priced models carry fewer than two distinct release dates, the default
-window is not applied (`release_window_skipped`) and models are ranked by price. `--candidate`
-replaces the ranked shortlist with the named models, each kept in a family where it qualifies on
-price and capability at every call site, whatever its release date. Each step's
-`droppedByReleaseWindow` counts the cheaper models the window left out. A family whose shortlist
-is empty abstains with `selection_missing_shortlist_verdicts`; when the window emptied a call
+window is not applied (`release_window_skipped`) and models are ranked by price. `--include-newer`
+adds a second list after that one: models priced above zero, at or above the recorded model's
+blended price, released strictly after it and inside the same window, ranked the same way and cut
+to `shortlistTop` on its own. A recorded model with no release date adds nothing to it
+(`newer_release_date_unknown`). `--candidate` replaces the ranked shortlist with the named
+models, each kept in a family where it qualifies on capability at every call site, at any price
+and whatever its release date; it still needs a per-token price, and a zero-priced one needs
+`--include-free`. Each step's `droppedByReleaseWindow` counts the models the window left out. A
+family whose shortlist is empty abstains with `selection_missing_shortlist_verdicts`; when the window emptied a call
 site, the run warns `shortlist_no_recent_candidates`, and when no call site has a candidate it
 stops with exit 2 `no_recent_candidates`.
+
+A candidate whose blended list price is above the recorded model's at any call site of the family
+with a known recorded price is report only (`report_only_candidate`, before any spend). It goes
+through shortlist, held-out selection and every release gate as any candidate does. When it
+clears them, the family's `decisionDisplay` is `recommend (report only)`, its
+`effectiveRecommendation` is false, its `reportOnly` field gives both prices, and the result's
+`reportOnlyExists` is true. `apply` refuses it with `candidate_costs_more`, and refuses with
+`candidate_price_unknown` when the candidate's price is unknown or no call site of the family
+has a known recorded price. A candidate at the same list price is not report only. Only the
+cheapest shortlist passer goes on to the held-out half, and its held-out lower bound is adjusted
+for every candidate replayed in the family, so more candidates need more held-out cases.
 
 ## Judge selection and execution
 
@@ -222,6 +237,32 @@ re-judged with the next-ranked judge; the `judge_unusable` warning names the mod
 Try at most four judge models. The replay driver publishes the terminal execution only after
 complete judge evidence is persisted or every judge is exhausted, so an interrupted pending cell
 is retried rather than resumed as complete.
+
+## Judge preference
+
+For a candidate that costs more than the recorded model, the built-in judge is also asked for its
+preference. Only cases where the candidate's answer succeeded and the gate judge did not find it
+equivalent to the accepted output are asked: the candidate's shortlist cases, and the held-out
+winner's held-out cases. The judge gets the recorded request (system prompt and messages) and
+both answers as fenced untrusted data under the neutral labels `RESPONSE 1` and `RESPONSE 2`,
+never which answer was accepted, any model id, price or latency. It is asked in both orders, at
+temperature zero where the route allows it, and gives a short reason and then `1`, `2` or
+`no_preference`. The two orders combine into `candidate`, `accepted` or `no_preference`
+only when they agree; anything else is `inconsistent`. A malformed answer is a failed call,
+never a preference. The rubric version is `preference-swap-v1`.
+
+The readout counts every bucket over the differing cases (`asked`), the cases with no answer yet
+(`unanswered`, which includes answers under an older rubric version), and how many preferred
+candidate answers were longer than the accepted one, because length is a known judge bias. From
+six decisive cases (`candidate` plus `accepted`) on, it adds a 95% Wilson interval on the
+candidate share of the decisive cases. A failed call writes no preference and is asked again the
+next time the replay stage runs; it never retires a judge or counts toward judge failover. Each
+call reserves its worst case under the budget like a gate judge call. Confirmation makes no
+preference calls, and under an external evaluator the readout is `not_measured`.
+
+The preference is the judge's opinion, not ground truth. It never enters a verdict, a release
+gate, selection or `decisionDisplay`, and it says nothing about the cases judged equivalent.
+Present it as counts, never as a bare percentage or a measurement of quality.
 
 ## Reading the final result
 

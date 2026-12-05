@@ -37,30 +37,38 @@ itself". Never describe rightmodeler as autonomous or self-maintaining in the pr
 ## What rightmodeler is today
 
 A validation framework for model swaps: it validates swaps to cheaper or newer models on your
-production traces and opens each one that clears every release gate as a draft pull request.
+production traces and opens each one that clears every release gate as a draft pull request,
+unless it costs more than the model you run today. That one is reported, and a person makes the
+change.
 
-The positioning says rightmodeler validates "cheaper or newer" models. Newer means a newer model
-at the same price or cheaper, or faster, or smarter. The CLI today tests only models that cost
-less than the recorded one and ranks newer ones first; support for the rest ships in a later
-release. Text that states the mechanism (the shortlist price filter, `--candidate` models that
-cost less, refusal reasons, estimates, gates) stays exact and keeps "cheaper".
+The positioning says rightmodeler validates "cheaper or newer" models. Newer means released after
+the recorded model, at any price. By default the CLI shortlists only models that cost less than
+the recorded one and ranks newer ones first; `--include-newer` adds models released after the
+recorded one at any price, and `--candidate` tests the models you name at any price. A candidate
+whose list price is above the recorded model's is report only: it is replayed, judged and
+reported, and `apply` does not open a pull request for it. Its report adds the judge's
+preference: on the cases where its answer was not judged equivalent to the accepted output, which
+answer a judge from another vendor preferred. That is the judge's opinion, never a release gate.
+Text that states the mechanism stays exact.
 
 - **rightmodeler CLI** (on npm as `rightmodeler`, MIT). Reads the model calls your app already
-  recorded, replays the recorded steps on cheaper candidate models from your provider's live
-  catalog (by default up to three released in the last 90 days, or models you name with
-  `--candidate` that cost less), and has a judge from a different vendor, or your own evaluator,
-  grade every answer against the output you accepted. Replay sends recorded text conversations:
-  cases whose conversation carries tool calls, tool definitions or non-text parts are left out of
-  the replay sample today, and the run says how many. A swap that clears every gate becomes a draft pull request
-  that changes only model identifiers, with the evidence attached. `watch` follows the pull
-  request through review and CI; `rollback` opens a pull request that restores the exact
-  pre-swap files. A coding-agent skill drives the same CLI.
+  recorded, replays the recorded steps on candidate models from your provider's live catalog
+  (cheaper ones by default, up to three released in the last 90 days; newer ones at any price
+  with `--include-newer`; or models you name with `--candidate`), and has a judge from a
+  different vendor, or your own evaluator, grade every answer against the output you accepted.
+  Replay sends recorded text conversations: cases whose conversation carries tool calls, tool
+  definitions or non-text parts are left out of the replay sample today, and the run says how
+  many. A swap that clears every gate and does not cost more becomes a draft pull request that
+  changes only model identifiers, with the evidence attached. `watch` follows the pull request
+  through review and CI; `rollback` opens a pull request that restores the exact pre-swap files.
+  A coding-agent skill drives the same CLI.
 - **rightmodeler agent** (same repository, self-hosted today; the hosted version has a
   waitlist). The maintenance loop, on a schedule: a weekly catalog and price check that flags
   cheaper new or repriced models, a daily drift check on new traces whose proposals a person
   approves, one regression replay for each merged swap set, and follow-up on swap pull requests
   as review and CI report back. On your word it replays new candidates; once a replay clears
-  every gate, it opens the draft pull request. It never merges and carries no merge capability.
+  every gate, it opens the draft pull request, unless the candidate costs more, which it only
+  reports. It never merges and carries no merge capability.
 - **Crucible** (open source under the MIT license at
   [github.com/elm-os/crucible](https://github.com/elm-os/crucible)). Open-source, self-hosted
   observability and analytics for AI agents and MCP servers, built in Rust and engineered for speed
@@ -106,6 +114,10 @@ MCP server.
 "Production traces" means the model calls your production app recorded (tracing platforms,
 OpenTelemetry, gateway logs). When `init` picks up Claude Code or Codex sessions on disk, or a
 file you point it at, say "the traces you already have", not "production traces".
+
+An app that records no prompts can validate on reference cases: test inputs run through its own
+prompt builders, each with an output the team accepts. Say "reference cases", not "production
+traces" and not "synthetic data".
 
 ### What safe means
 
@@ -153,10 +165,12 @@ fresh word.
    them routers. Attributed quotes keep their words, including "precision routing".
 4. **Safe.** Safe is the sentence above, never a guarantee. Strings that travel alone (the
    one-liner, meta titles, card footers, alt text) say "validated", not a bare "safe".
-5. **Scope.** Candidates must cost less than the recorded model, even when named. Every string
-   that says what gets validated says "cheaper or newer": the one-liner, meta title and
-   description, card footer, organization description and llms summary. Support for newer models
-   that do not cost less ships in a later release; until then, mechanism text keeps "cheaper".
+5. **Scope.** Every string that says what gets validated says "cheaper or newer". The automatic
+   shortlist takes models that cost less unless `--include-newer` is passed; `--candidate` takes
+   named models at any price. A candidate that costs more is report only: copy never says
+   rightmodeler opens a pull request for it, and never says it is better. Its judge preference is
+   "the judge's preference" or "the judge's opinion", never a measurement of quality, a win rate
+   or a gate.
 6. **Crucible.** Describe Crucible on its own terms, as a released product, in the present tense:
    never "in development", "planned", "coming soon", "being built" or "preview", and never a
    waitlist. Claim only what Crucible's main branch does; leave out what it does not do yet rather
@@ -173,30 +187,30 @@ fresh word.
 
 ## Canonical strings
 
-| Surface                                               | Text                                                                                                                                                                                                                                                                             |
-| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Home eyebrow                                          | Toward production AI that maintains itself                                                                                                                                                                                                                                       |
-| Home h1                                               | The human in the loop is the bottleneck.                                                                                                                                                                                                                                         |
-| Home subhead                                          | rightmodeler takes the work out of the loop, not the judgment. It validates cheaper or newer models on your production traces against the outputs you accepted, and opens a draft pull request only when a swap clears every gate. Today, the final yes stays yours.             |
-| Home meta title                                       | rightmodeler: cheaper or newer model swaps, validated on your traces                                                                                                                                                                                                             |
-| Home meta description                                 | The bottleneck is the human work in the loop. rightmodeler validates cheaper or newer models on your traces and opens a draft pull request for your review.                                                                                                                      |
-| One-liner (GitHub, npm and root package descriptions) | Cheaper or newer model swaps for production AI, validated on your own traces and opened as draft PRs.                                                                                                                                                                            |
-| Organization description                              | rightmodeler is working toward production AI systems that maintain and optimize themselves, starting with an open-source framework that validates swaps to cheaper or newer models on your own traces and opens each one that clears every release gate as a draft pull request. |
-| Home thesis section                                   | Eyebrow "Why model swaps stall", h2 "Model maintenance is a standing job.", the four failures above as h3s                                                                                                                                                                       |
-| Home thesis closer                                    | The safe sentence, or the short form "A swap is safe when it clears every release gate on your own traces." with a link to /how-it-works, where the full sentence appears. It is the one exception to reusing the safe sentence verbatim.                                        |
-| Home platform section                                 | Eyebrow "From validation to autonomy", h2 "It starts with safe model swaps." (directly under the thesis section, whose closer defines safe)                                                                                                                                      |
-| Home CTA band                                         | Start with the traces you already have.                                                                                                                                                                                                                                          |
-| Hero ledger label                                     | rightmodeler · per-step swap validation                                                                                                                                                                                                                                          |
-| Manifesto h1                                          | Software should maintain itself.                                                                                                                                                                                                                                                 |
-| Agent page h1                                         | Stop re-checking models by hand.                                                                                                                                                                                                                                                 |
-| Crucible page h1                                      | Crucible: open-source observability for AI agents and MCP servers.                                                                                                                                                                                                               |
-| Crucible one-liner                                    | Open-source, self-hosted observability and analytics for AI agents and MCP servers.                                                                                                                                                                                              |
-| About subhead                                         | Working toward production AI that maintains and optimizes itself, starting with validated model swaps.                                                                                                                                                                           |
-| Mission                                               | Production AI systems that maintain and optimize themselves, earning each step of autonomy with evidence.                                                                                                                                                                        |
-| Social card footer                                    | Cheaper or newer model swaps, validated on your traces.                                                                                                                                                                                                                          |
-| Default social card headline                          | Take the work out of the loop.                                                                                                                                                                                                                                                   |
-| Default social preview alt text                       | Take the work out of the loop: rightmodeler                                                                                                                                                                                                                                      |
-| Repository topics and npm keywords                    | ai-agents, agent-evals, llm-evals, llm-as-a-judge, model-validation, cost-optimization, llmops, traces, production-ai, regression-testing                                                                                                                                        |
+| Surface                                               | Text                                                                                                                                                                                                                                                                                                      |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Home eyebrow                                          | Toward production AI that maintains itself                                                                                                                                                                                                                                                                |
+| Home h1                                               | The human in the loop is the bottleneck.                                                                                                                                                                                                                                                                  |
+| Home subhead                                          | rightmodeler takes the work out of the loop, not the judgment. It validates cheaper or newer models on your production traces against the outputs you accepted, and opens a draft pull request only when a swap clears every gate. Today, the final yes stays yours.                                      |
+| Home meta title                                       | rightmodeler: cheaper or newer model swaps, validated on your traces                                                                                                                                                                                                                                      |
+| Home meta description                                 | The bottleneck is the human work in the loop. rightmodeler validates cheaper or newer models on your traces and opens a draft pull request for your review.                                                                                                                                               |
+| One-liner (GitHub, npm and root package descriptions) | Cheaper or newer model swaps for production AI, validated on your own traces and opened as draft PRs.                                                                                                                                                                                                     |
+| Organization description                              | rightmodeler is working toward production AI systems that maintain and optimize themselves, starting with an open-source framework that validates swaps to cheaper or newer models on your own traces and opens each one that clears every release gate, and does not cost more, as a draft pull request. |
+| Home thesis section                                   | Eyebrow "Why model swaps stall", h2 "Model maintenance is a standing job.", the four failures above as h3s                                                                                                                                                                                                |
+| Home thesis closer                                    | The safe sentence, or the short form "A swap is safe when it clears every release gate on your own traces." with a link to /how-it-works, where the full sentence appears. It is the one exception to reusing the safe sentence verbatim.                                                                 |
+| Home platform section                                 | Eyebrow "From validation to autonomy", h2 "It starts with safe model swaps." (directly under the thesis section, whose closer defines safe)                                                                                                                                                               |
+| Home CTA band                                         | Start with the traces you already have.                                                                                                                                                                                                                                                                   |
+| Hero ledger label                                     | rightmodeler · per-step swap validation                                                                                                                                                                                                                                                                   |
+| Manifesto h1                                          | Software should maintain itself.                                                                                                                                                                                                                                                                          |
+| Agent page h1                                         | Stop re-checking models by hand.                                                                                                                                                                                                                                                                          |
+| Crucible page h1                                      | Crucible: open-source observability for AI agents and MCP servers.                                                                                                                                                                                                                                        |
+| Crucible one-liner                                    | Open-source, self-hosted observability and analytics for AI agents and MCP servers.                                                                                                                                                                                                                       |
+| About subhead                                         | Working toward production AI that maintains and optimizes itself, starting with validated model swaps.                                                                                                                                                                                                    |
+| Mission                                               | Production AI systems that maintain and optimize themselves, earning each step of autonomy with evidence.                                                                                                                                                                                                 |
+| Social card footer                                    | Cheaper or newer model swaps, validated on your traces.                                                                                                                                                                                                                                                   |
+| Default social card headline                          | Take the work out of the loop.                                                                                                                                                                                                                                                                            |
+| Default social preview alt text                       | Take the work out of the loop: rightmodeler                                                                                                                                                                                                                                                               |
+| Repository topics and npm keywords                    | ai-agents, agent-evals, llm-evals, llm-as-a-judge, model-validation, cost-optimization, llmops, traces, production-ai, regression-testing                                                                                                                                                                 |
 
 The hero h1 is an opinion. It never travels without the subhead, and it is never reused as a
 post title, a card or a meta title.
@@ -272,6 +286,9 @@ both; Crucible on GitHub; the quickstart.
   conversations with tool calls are left out of the replay sample today.
 - That rightmodeler runs are deterministic or reproducible, or that rightmodeler does simulation
   or stress testing.
+- That a candidate is better than the recorded model, or that the judge's preference measures
+  quality.
+- That rightmodeler opens a pull request for a model that costs more.
 
 ## Untouchables
 

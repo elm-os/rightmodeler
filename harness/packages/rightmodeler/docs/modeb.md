@@ -2,6 +2,8 @@
 
 Mode B runs confirmation cases inside a container when a recommendation can affect downstream model-authored steps. Pass a JSON file with `--modeb-config`.
 
+Confirmation makes no judge preference calls. For a candidate that costs more than the recorded model, the report's judge preference comes from the Mode A replay cases only.
+
 ```json
 {
   "version": "1",

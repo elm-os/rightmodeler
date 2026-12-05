@@ -18,6 +18,8 @@ import {
 } from "@rightmodeler/core";
 import {
   judgeExecution,
+  judgePreference,
+  PREFERENCE_RUBRIC_VERSION,
   type CorpusSplit,
   type JudgeChat,
   type JudgeChatResult,
@@ -47,6 +49,7 @@ import type { ReplayStep, StepShortlist } from "./shortlist.js";
 
 const BUDGET_HEARTBEAT_INTERVAL_MS = 30_000;
 const JUDGE_CONCURRENCY = 8;
+const PREFERENCE_RAW_RESPONSE_CAP = 4_000;
 
 export interface RecordedCase {
   caseId: string;
@@ -314,7 +317,7 @@ export function toWireMessages(
 // The judge compares the candidate's text with the recorded answer's text. A
 // recorded output that is one assistant message of text (alone, as a
 // response's only choice, or as a one-item list) is shown as that text.
-function recordedAnswerText(output: JsonValue): string {
+export function recordedAnswerText(output: JsonValue): string {
   if (typeof output === "string") return output;
   const objectOf = (value: JsonValue | undefined) =>
     typeof value === "object" && value !== null && !Array.isArray(value)
@@ -1016,6 +1019,321 @@ export async function replayModeA(
     ),
   );
   while (judgeJobs.size > 0) await Promise.all(judgeJobs);
+  if (failure !== undefined) throw failure;
+  return result;
+}
+
+export interface ReplayPreferencesInput {
+  steps: readonly ReplayStep[];
+  cases: readonly RecordedCase[];
+  // One entry per family: its call sites and the candidates whose list price
+  // is above the recorded model's at any of them.
+  pricier: readonly {
+    readonly stepIds: readonly string[];
+    readonly candidateIds: readonly string[];
+  }[];
+  judge: Omit<NonNullable<ReplayModeAInput["judge"]>, "warning"> & {
+    providerId: string;
+  };
+  store: Store;
+  budget: Budget;
+}
+
+export interface ReplayPreferencesResult {
+  completed: number;
+  failed: number;
+}
+
+// The judge's preference between a pricier candidate's answer and the
+// accepted one, asked only where the gate judge did not find them equivalent.
+// It writes preference facts and judge spend only: nothing here feeds a
+// verdict, a gate, judge failover or the blocked cells.
+export async function replayPreferences(
+  input: ReplayPreferencesInput,
+): Promise<ReplayPreferencesResult> {
+  if (input.store !== input.budget.store) {
+    throw new Error("Replay store must match the budget store");
+  }
+  const ledger = await readLedger(input.store, input.budget.projectId);
+  const { unusableJudges } = await replayFactState(
+    input.store,
+    input.budget.projectId,
+    input.budget.runId,
+  );
+  const judgeProviderId = input.judge.providerId;
+  const judges = input.judge.rankedModels
+    .slice(0, 4)
+    .filter(
+      ({ judgeModel }) =>
+        !unusableJudges.has(JSON.stringify([judgeProviderId, judgeModel])),
+    );
+  const evidenceQuestionByStep = new Map(
+    input.steps.map(({ stepId, evidenceQuestionId }) => [
+      stepId,
+      evidenceQuestionId,
+    ]),
+  );
+  const pricierByStep = new Map<string, Set<string>>();
+  for (const { stepIds, candidateIds } of input.pricier) {
+    for (const stepId of stepIds) {
+      const candidates = pricierByStep.get(stepId) ?? new Set<string>();
+      for (const candidateId of candidateIds) candidates.add(candidateId);
+      pricierByStep.set(stepId, candidates);
+    }
+  }
+  const casesByKey = new Map(
+    input.cases.map((recordedCase) => [
+      JSON.stringify([recordedCase.stepId, recordedCase.caseId]),
+      recordedCase,
+    ]),
+  );
+  const asked = new Set(
+    ledger.preferences
+      .filter(
+        ({ rubricVersion }) => rubricVersion === PREFERENCE_RUBRIC_VERSION,
+      )
+      .map(({ executionId }) => executionId),
+  );
+  const gateByExecution = new Map(
+    ledger.assessments
+      .filter(
+        ({ metricName, evaluatorIdentity }) =>
+          metricName === "replacement-quality" &&
+          evaluatorIdentity === undefined,
+      )
+      .map((assessment) => [assessment.executionId, assessment]),
+  );
+  const targets = ledger.executions
+    .flatMap((execution) => {
+      const gate = gateByExecution.get(execution.executionId);
+      const recordedCase = casesByKey.get(
+        JSON.stringify([execution.stepId, execution.caseId]),
+      );
+      if (
+        (execution.selectionStage !== "shortlist" &&
+          execution.selectionStage !== "holdout") ||
+        evidenceQuestionByStep.get(execution.stepId) !==
+          execution.evidenceQuestionId ||
+        pricierByStep.get(execution.stepId)?.has(execution.candidateId) !==
+          true ||
+        execution.terminalOutcome !== "success" ||
+        execution.attribution !== "ok" ||
+        typeof execution.finalOutput !== "string" ||
+        gate?.passed !== false ||
+        asked.has(execution.executionId) ||
+        recordedCase === undefined
+      ) {
+        return [];
+      }
+      const artifact = gate.artifactRef;
+      const gateJudge =
+        typeof artifact === "object" &&
+        artifact !== null &&
+        !Array.isArray(artifact)
+          ? artifact.judgeModel
+          : undefined;
+      // The judge that graded the gate when it is still usable, otherwise
+      // the first usable judge of the same ranking.
+      const judge =
+        judges.find(({ judgeModel }) => judgeModel === gateJudge) ?? judges[0];
+      if (judge === undefined) return [];
+      return [
+        {
+          execution,
+          candidateOutput: execution.finalOutput,
+          recordedCase,
+          judge,
+        },
+      ];
+    })
+    .sort((left, right) =>
+      left.execution.executionId < right.execution.executionId ? -1 : 1,
+    );
+
+  const result: ReplayPreferencesResult = { completed: 0, failed: 0 };
+  const activeRefunds = new Set<Promise<void>>();
+  let failure: unknown;
+
+  async function ask(target: (typeof targets)[number]): Promise<void> {
+    const { execution, recordedCase, judge } = target;
+    const phase = execution.selectionStage;
+    const rawResponses: string[] = [];
+    let invocation = 0;
+    let judgeFailureKind: "response_malformed" | "provider_error" =
+      "response_malformed";
+    // judgePreference reports only the first rejected order, so an error
+    // that must stop the run is kept here in case the other order hid it.
+    let fatal: unknown;
+    let preference: Awaited<ReturnType<typeof judgePreference>>;
+    try {
+      preference = await judgePreference({
+        chat: async (request) => {
+          // Counted before any await: judgePreference sends the
+          // accepted-first order first, so the index names the order.
+          invocation += 1;
+          const callIndex = invocation;
+          let judgeResponse: JudgeChatResult | undefined;
+          let reservation: BudgetReservation;
+          try {
+            reservation = await reserveWhenFree(
+              input.budget,
+              {
+                contextTokens: estimateInputTokens(request.messages),
+                maxOutputTokens: judge.maxOutputTokens,
+                pricing: judge.pricing,
+              },
+              activeRefunds,
+            );
+          } catch (error) {
+            fatal ??= error;
+            throw error;
+          }
+          let resolveRefund = (): void => undefined;
+          const refundComplete = new Promise<void>((resolve) => {
+            resolveRefund = resolve;
+          });
+          activeRefunds.add(refundComplete);
+          try {
+            judgeResponse = await input.judge.chat(request);
+            rawResponses[callIndex - 1] = judgeResponse.content.slice(
+              0,
+              PREFERENCE_RAW_RESPONSE_CAP,
+            );
+            if (judgeResponse.substitution !== undefined) {
+              const { kind, evidence } = judgeResponse.substitution;
+              throw new ProviderResponseError(
+                `Judge response was substituted (${kind}): ${evidence}`,
+                { status: 200, bodyExcerpt: evidence },
+              );
+            }
+            return judgeResponse;
+          } catch (error) {
+            if (
+              error instanceof ProviderConfigurationError ||
+              isUsageLimit(error)
+            ) {
+              fatal ??= error;
+            }
+            judgeFailureKind = "provider_error";
+            throw error;
+          } finally {
+            try {
+              await writeReplayFact(
+                input.store,
+                input.budget.projectId,
+                randomUUID(),
+                spendEventSchema.parse({
+                  actor: "judge",
+                  phase,
+                  costUsd: judgeResponse?.costUsd ?? 0,
+                  provider: judgeProviderId,
+                  reconcilableTo: {
+                    executionId: execution.executionId,
+                    judgeModel: judge.judgeModel,
+                    invocation: callIndex,
+                    purpose: "preference",
+                    costUnavailable: judgeResponse === undefined,
+                    costIsEstimate: judgeResponse?.costIsEstimate ?? true,
+                    usage: judgeResponse?.usage ?? null,
+                  },
+                }),
+              );
+              await reservation.refund(judgeResponse?.costUsd ?? 0);
+            } catch (persistenceError) {
+              fatal ??= persistenceError;
+              throw persistenceError;
+            } finally {
+              activeRefunds.delete(refundComplete);
+              resolveRefund();
+            }
+          }
+        },
+        judgeModel: judge.judgeModel,
+        supportsStructuredOutput: judge.supportsStructuredOutput,
+        request: toWireMessages(recordedCase.messages, recordedCase.system)
+          .map(({ role, content }) => `${role}: ${content}`)
+          .join("\n\n"),
+        accepted: recordedAnswerText(recordedCase.referenceOutput),
+        candidate: target.candidateOutput,
+      });
+    } catch (error) {
+      if (fatal !== undefined) throw fatal;
+      // A failed call writes no fact, so a rerun asks again. It never
+      // retires a judge or counts toward judge failover.
+      await writeReplayFact(
+        input.store,
+        input.budget.projectId,
+        randomUUID(),
+        spendEventSchema.parse({
+          actor: "judge",
+          phase,
+          costUsd: 0,
+          provider: judgeProviderId,
+          reconcilableTo: {
+            executionId: execution.executionId,
+            judgeModel: judge.judgeModel,
+            purpose: "preference",
+            judgeFailureKind,
+            errorDetail: {
+              message: (error instanceof Error
+                ? error.message
+                : String(error)
+              ).slice(0, 300),
+              judgeModel: judge.judgeModel,
+            },
+          },
+        }),
+      );
+      result.failed += 1;
+      return;
+    }
+    const preferenceId = randomUUID();
+    await writeReplayFact(input.store, input.budget.projectId, preferenceId, {
+      preferenceId,
+      executionId: execution.executionId,
+      judgeModel: preference.judgeModel,
+      judgeProvider: judgeProviderId,
+      rubricVersion: preference.rubricVersion,
+      outcome: preference.outcome,
+      artifactRef: {
+        orders: preference.orders.map((order, index) => ({
+          order: order.order,
+          labels:
+            order.order === "accepted_first"
+              ? { "1": "accepted", "2": "candidate" }
+              : { "1": "candidate", "2": "accepted" },
+          choice: order.choice,
+          mapped: order.mapped,
+          reason: order.reason,
+          rawResponse: rawResponses[index] ?? "",
+        })),
+      },
+    });
+    result.completed += 1;
+  }
+
+  let nextTarget = 0;
+  async function worker(): Promise<void> {
+    while (failure === undefined) {
+      const target = targets[nextTarget];
+      nextTarget += 1;
+      if (target === undefined) return;
+      try {
+        await ask(target);
+      } catch (error) {
+        failure ??= error;
+        return;
+      }
+    }
+  }
+  await Promise.all(
+    Array.from(
+      { length: Math.min(JUDGE_CONCURRENCY, Math.max(1, targets.length)) },
+      () => worker(),
+    ),
+  );
+  // A budget refusal is thrown like any other stop, so the pipeline reports
+  // the required cap and exits 3, as it does for gate judging.
   if (failure !== undefined) throw failure;
   return result;
 }

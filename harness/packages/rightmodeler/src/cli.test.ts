@@ -258,6 +258,7 @@ describe("pipelineArgv", () => {
       catalogReference: "https://ai-gateway.vercel.sh/v1/models",
       policy: "./policy.json",
       includeFree: true,
+      includeNewer: true,
       releasedSince: "180d",
       releasedUntil: "2026-09-30",
       candidate: ["acme/small-1", "acme/lite-1"],
@@ -300,6 +301,7 @@ describe("pipelineArgv", () => {
       "--policy",
       resolve("./policy.json"),
       "--include-free",
+      "--include-newer",
       "--released-since",
       "180d",
       "--released-until",
@@ -791,7 +793,9 @@ describe("CLI needs-input errors", () => {
     const namedWithWindow =
       "--candidate tries the models it names whatever their release date; remove --released-since and --released-until, or remove --candidate";
     const approvedOnly =
-      "--approved-run replays the approved model only; remove --candidate, --released-since and --released-until";
+      "--approved-run replays the approved model only; remove --candidate, --include-newer, --released-since and --released-until";
+    const namedWithNewer =
+      "--candidate tries the models it names at any price and release date; remove --include-newer, or remove --candidate";
     const cases: Array<[string[], string]> = [
       [["--released-since", "2026-02-30"], sinceForm],
       [["--released-since", "2026-7-1"], sinceForm],
@@ -829,6 +833,9 @@ describe("CLI needs-input errors", () => {
         ["--approved-run", approvedRun, "--released-until", "2026-09-30"],
         approvedOnly,
       ],
+      [["--approved-run", approvedRun, "--include-newer"], approvedOnly],
+      [["--candidate", "acme/small-1", "--include-newer"], namedWithNewer],
+      [["--include-newer", "--candidate", "acme/small-1"], namedWithNewer],
     ];
     for (const [args, message] of cases) {
       const captured = captureIo();
@@ -856,6 +863,8 @@ describe("CLI needs-input errors", () => {
       ["--released-since", "2026-01-01", "--released-until", "2026-01-01"],
       ["--released-since", "400d", "--released-until", "2026-01-01"],
       ["--candidate", "acme/small-1", "--candidate", "lite-1"],
+      ["--include-newer"],
+      ["--include-newer", "--released-since", "180d", "--include-free"],
     ]) {
       const captured = captureIo();
 

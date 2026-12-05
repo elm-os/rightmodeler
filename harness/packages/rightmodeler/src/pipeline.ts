@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import {
   assessmentSchema,
   blendedPrice,
+  costsMoreThanRecorded,
   callSiteInventoryKey,
   catalogFamily,
   canonicalJson,
@@ -37,6 +38,7 @@ import {
   type Execution,
   type JsonValue,
   type Ledger,
+  type PreferenceJudgment,
   type LifecycleEvent,
   type RequestAttempt,
   type RunMeta,
@@ -52,8 +54,10 @@ import {
   minimumTrialsForFloor,
   NoNeutralJudgeError,
   pickJudges,
+  PREFERENCE_RUBRIC_VERSION,
   ReleaseGatePolicy,
   selectWinner,
+  wilson,
   type AggregationFact,
   type AbstainReasonDetails,
   type Diagnosis,
@@ -77,8 +81,10 @@ import {
   PlanRouteUnavailableError,
   planRouteVendors,
   ProviderConfigurationError,
+  recordedAnswerText,
   releaseDateCount,
   replayModeA,
+  replayPreferences,
   resolveCurrentModel,
   roundUsd,
   shortlist,
@@ -129,13 +135,17 @@ import {
   type ReferenceCeiling,
 } from "./data/index.js";
 import {
+  applyListPrices,
   applySwaps as applyPreparedSwaps,
+  pricierThanRecorded,
+  usdPerMillion,
   type ApplyCascadeStatus,
   type ApplyResult,
   type ApplyVerdict,
 } from "./apply/orchestrator.js";
 import {
   estimateReplayCost,
+  PREFERENCE_BASIS,
   type ReplayCostEstimate,
   type ReplayCostJudge,
 } from "./estimate.js";
@@ -369,6 +379,7 @@ const familyPlanSchema = z.strictObject({
 const replayPlanSchema = z.strictObject({
   top: z.number().int().positive(),
   includeFreeModels: z.boolean(),
+  includeNewer: z.boolean().default(false),
   allowModels: z.array(z.string().min(1)).default([]),
   denyModels: z.array(z.string().min(1)).default([]),
   releasedSince: z.iso.date().nullable().default(null),
@@ -520,6 +531,52 @@ const referenceCeilingSchema = z.strictObject({
   referenceCount: z.number().int().nonnegative(),
   verifiedCuratedReferences: z.number().int().nonnegative(),
 });
+// The judge's preference between a candidate that costs more and the
+// accepted output. It is the judge's opinion and never feeds a gate.
+const preferenceReadoutSchema = z.discriminatedUnion("status", [
+  z.strictObject({
+    status: z.literal("measured"),
+    split: z.enum(["shortlist", "holdout"]),
+    judgeModels: z.array(z.string().min(1)),
+    asked: z.number().int().nonnegative(),
+    candidate: z.number().int().nonnegative(),
+    accepted: z.number().int().nonnegative(),
+    noPreference: z.number().int().nonnegative(),
+    inconsistent: z.number().int().nonnegative(),
+    unanswered: z.number().int().nonnegative(),
+    candidateLongerWhenPreferred: z.number().int().nonnegative(),
+    interval: z
+      .strictObject({ lower: z.number(), upper: z.number() })
+      .optional(),
+    cases: z.array(
+      z.strictObject({
+        caseId: z.string().min(1),
+        outcome: z.enum([
+          "candidate",
+          "accepted",
+          "no_preference",
+          "inconsistent",
+          "unanswered",
+        ]),
+      }),
+    ),
+  }),
+  z.strictObject({
+    status: z.literal("not_measured"),
+    reason: z.literal("external_evaluator"),
+  }),
+]);
+type PreferenceReadout = z.infer<typeof preferenceReadoutSchema>;
+const screeningRowSchema = z.strictObject({
+  candidateId: z.string().min(1),
+  usdPerMillion: z.number().nonnegative().nullable(),
+  costsMore: z.boolean(),
+  passes: z.number().int().nonnegative(),
+  trials: z.number().int().nonnegative(),
+  passedScreen: z.boolean(),
+  outcome: z.enum(["screened_out", "winner", "not_sent_to_holdout"]),
+  preference: preferenceReadoutSchema.optional(),
+});
 const familyOutcomeSchema = z.strictObject({
   familyId: z.string().min(1),
   verdict: z.custom<FamilyVerdict>(isFamilyVerdict),
@@ -530,11 +587,22 @@ const familyOutcomeSchema = z.strictObject({
     "recommend",
     "recommend (gated)",
     "recommend (unconfirmed)",
+    "recommend (report only)",
     "reject",
     "abstain",
     "inconclusive",
   ]),
   effectiveRecommendation: z.boolean(),
+  reportOnly: z
+    .strictObject({
+      reason: z.literal("candidate_costs_more"),
+      candidateId: z.string().min(1),
+      candidateUsdPerMillion: z.number().nonnegative(),
+      recordedUsdPerMillion: z.number().nonnegative(),
+    })
+    .optional(),
+  screening: z.array(screeningRowSchema).optional(),
+  preference: preferenceReadoutSchema.optional(),
   confirmation: z
     .strictObject({
       status: z.enum([
@@ -638,6 +706,7 @@ interface PipelineContext {
   maxCostUsd?: number;
   maxConcurrency?: number;
   includeFreeModels: boolean;
+  includeNewer: boolean;
   releasedSince?: string;
   releasedUntil?: string;
   namedCandidates: readonly string[];
@@ -672,6 +741,7 @@ export interface PipelineOptions {
   maxCostUsd?: number;
   maxConcurrency?: number;
   includeFreeModels?: boolean;
+  includeNewer?: boolean;
   releasedSince?: string;
   releasedUntil?: string;
   namedCandidates?: readonly string[];
@@ -705,6 +775,7 @@ export interface PipelineResult {
   familyOutcomes?: FamilyOutcome[];
   reportPath?: string;
   recommendationExists: boolean;
+  reportOnlyExists: boolean;
 }
 
 export interface DetachedReplayClaim {
@@ -780,8 +851,19 @@ interface FamilyOutcome {
   selection: WinnerSelection;
   gates: GateResult[];
   decisionDisplay:
-    FamilyVerdict["decision"] | "recommend (gated)" | "recommend (unconfirmed)";
+    | FamilyVerdict["decision"]
+    | "recommend (gated)"
+    | "recommend (unconfirmed)"
+    | "recommend (report only)";
   effectiveRecommendation: boolean;
+  reportOnly?: {
+    reason: "candidate_costs_more";
+    candidateId: string;
+    candidateUsdPerMillion: number;
+    recordedUsdPerMillion: number;
+  };
+  screening?: z.infer<typeof screeningRowSchema>[];
+  preference?: PreferenceReadout;
   confirmation?: {
     status:
       "not_required" | "blocked" | "confirmed" | "isolated" | "inconclusive";
@@ -981,6 +1063,7 @@ export async function runPipeline(
       executedStages: [],
       verdicts,
       recommendationExists: false,
+      reportOnlyExists: false,
     };
   }
 
@@ -1074,6 +1157,8 @@ export async function runPipeline(
       decisionOutput?.families.some(
         ({ effectiveRecommendation }) => effectiveRecommendation,
       ) ?? false,
+    reportOnlyExists:
+      decisionOutput?.families.some(isReportOnlyRecommendation) ?? false,
   };
 }
 
@@ -1122,6 +1207,7 @@ export async function estimateReplay(options: PipelineOptions): Promise<
     window,
     selection.emptiedByWindow,
   );
+  reportNewerAndPricierCandidates(context, plan, known, candidates);
   const referenceFamilyByStepId = referenceFamiliesByStep(
     plan,
     candidates,
@@ -1153,16 +1239,21 @@ export async function estimateReplay(options: PipelineOptions): Promise<
           judges.set(key, selected);
           return selected;
         };
+  const estimate = estimateReplayCost({
+    steps: plan.steps,
+    cases: plan.cases,
+    candidates,
+    judge,
+    pricier: pricierCandidatesByFamily(
+      plan,
+      withCurrentPricing(plan, known, candidates),
+    ),
+  });
   return {
-    ...estimateReplayCost({
-      steps: plan.steps,
-      cases: plan.cases,
-      candidates,
-      judge,
-    }),
+    ...estimate,
     ...(usesPlanRoute(context)
       ? {
-          basis: `List-price equivalents from the price list ${context.catalogReference ?? DEFAULT_PLAN_PRICE_LIST} for calls made through a plan you are signed in to (charged to that plan's usage allowance, not billed in dollars), and current provider catalog pricing for any API route. Worst-case candidate reservation from corpus token bounds; holdout uses the most expensive possible family winner. Judge calls are priced at two calls per replayed cell. A plan route sets no output cap, so actual use can exceed this figure.`,
+          basis: `List-price equivalents from the price list ${context.catalogReference ?? DEFAULT_PLAN_PRICE_LIST} for calls made through a plan you are signed in to (charged to that plan's usage allowance, not billed in dollars), and current provider catalog pricing for any API route. Worst-case candidate reservation from corpus token bounds; holdout uses the most expensive possible family winner. Judge calls are priced at two calls per replayed cell. A plan route sets no output cap, so actual use can exceed this figure.${estimate.preferenceCalls === undefined ? "" : PREFERENCE_BASIS}`,
         }
       : {}),
     policy: context.release.effective,
@@ -1213,6 +1304,7 @@ export async function claimDetachedReplay(
       apiKeyEnv: context.apiKeyEnv,
       maxCostUsd: context.maxCostUsd ?? null,
       includeFreeModels: context.includeFreeModels,
+      ...(context.includeNewer ? { includeNewer: true } : {}),
       ...(context.releasedSince === undefined
         ? {}
         : { releasedSince: context.releasedSince }),
@@ -1667,17 +1759,7 @@ async function recoverApprovedSwapSet(
       );
       for (const plan of plans) {
         for (const decision of [...aggregates, ...confirmations]) {
-          const selected = decision.families
-            .filter(
-              (family) =>
-                family.verdict.decision === "recommend" &&
-                family.gates.every(({ pass }) => pass) &&
-                (family.confirmation === undefined ||
-                  family.confirmation.status === "not_required" ||
-                  family.confirmation.status === "confirmed") &&
-                family.selection.status === "selected",
-            )
-            .sort((left, right) => compareText(left.familyId, right.familyId));
+          const selected = approvableFamilies(decision.families);
           if (
             canonicalJson(selected.map(({ familyId }) => familyId)) !==
             canonicalJson([...event.familyIds].sort(compareText))
@@ -1748,6 +1830,26 @@ function canonicalApprovedSwaps(
       compareText(left.fromModel, right.fromModel) ||
       compareText(left.toModel, right.toModel),
   );
+}
+
+// The families an apply could have opened. A report-only family never
+// reaches a pull request, so leaving it in would stop a mixed run from
+// matching its approval event.
+export function approvableFamilies<Family extends FamilyOutcome>(
+  families: readonly Family[],
+): Family[] {
+  return families
+    .filter(
+      (family) =>
+        family.verdict.decision === "recommend" &&
+        family.gates.every(({ pass }) => pass) &&
+        (family.confirmation === undefined ||
+          family.confirmation.status === "not_required" ||
+          family.confirmation.status === "confirmed") &&
+        family.selection.status === "selected" &&
+        family.reportOnly === undefined,
+    )
+    .sort((left, right) => compareText(left.familyId, right.familyId));
 }
 
 type SetupArtifactStage = keyof typeof setupArtifactSchemas;
@@ -1964,6 +2066,12 @@ async function prepareApply(context: PipelineContext): Promise<{
       throw new Error(`Missing blast radius for family ${family.familyId}`);
     }
     const measuredRoute = planRouteOfWinner(ledger, plan, family.verdict);
+    const pricing = familyListPricing(
+      plan,
+      replay.candidates,
+      family.familyId,
+      candidate ?? family.verdict.candidateId,
+    );
     return {
       verdict: family.verdict,
       releaseGates: family.gates,
@@ -1976,7 +2084,7 @@ async function prepareApply(context: PipelineContext): Promise<{
       blastRadius: radius,
       caps: [
         { name: "top-N shortlist", value: plan.top },
-        ...candidateSelectionCaps(replay),
+        ...candidateSelectionCaps(plan, replay),
         {
           name: "replay sample size",
           value: plan.sampleSizes[family.familyId] ?? 0,
@@ -1997,6 +2105,11 @@ async function prepareApply(context: PipelineContext): Promise<{
         winnerLatencyP50Ms: null,
       },
       ...(measuredRoute === undefined ? {} : { planRoute: measuredRoute }),
+      listPrices: applyListPrices(
+        pricing.candidateId,
+        pricing.candidate,
+        pricing.callSites,
+      ),
     };
   });
   return {
@@ -2006,6 +2119,7 @@ async function prepareApply(context: PipelineContext): Promise<{
 }
 
 function candidateSelectionCaps(
+  plan: z.infer<typeof replayPlanSchema>,
   replay: z.infer<typeof replayOutputSchema>,
 ): Array<{ name: string; value: string }> {
   const window = replay.releaseWindow;
@@ -2026,6 +2140,9 @@ function candidateSelectionCaps(
             value: replay.namedCandidates.join(", "),
           },
         ]),
+    ...(plan.includeNewer
+      ? [{ name: "newer models at any price", value: "included" }]
+      : []),
   ];
 }
 
@@ -2077,6 +2194,7 @@ function createContext(options: PipelineOptions): PipelineContext {
     maxCostUsd: options.maxCostUsd,
     maxConcurrency: options.maxConcurrency,
     includeFreeModels: options.includeFreeModels ?? false,
+    includeNewer: options.includeNewer ?? false,
     releasedSince: options.releasedSince,
     releasedUntil: options.releasedUntil,
     namedCandidates: [...new Set(options.namedCandidates ?? [])].sort(
@@ -2387,6 +2505,7 @@ async function inputDigest(
   if (stage === "shortlist") {
     extra.policy = jsonValue({ ...context.release.effective });
     extra.includeFreeModels = context.includeFreeModels;
+    if (context.includeNewer) extra.includeNewer = true;
     if (context.releasedSince !== undefined) {
       extra.releasedSince = context.releasedSince;
     }
@@ -2488,7 +2607,7 @@ async function inputDigest(
     const aggregateOutput = await loadAggregateOutput(context);
     const needsConfirmation = aggregateOutput.families.some(
       (family) =>
-        family.effectiveRecommendation &&
+        clearedEveryGate(family) &&
         familyNeedsConfirmation(family.familyId, plan, reconciled.records),
     );
     extra.modeBConfig =
@@ -3429,6 +3548,7 @@ async function executeShortlist(
   await putImmutableJson(context.store, key, {
     top: context.release.effective.shortlistTop,
     includeFreeModels: context.includeFreeModels,
+    ...(context.includeNewer ? { includeNewer: true } : {}),
     allowModels: [...context.release.effective.allowModels],
     denyModels: [...context.release.effective.denyModels],
     ...(await plannedReleaseWindow(context)),
@@ -3601,7 +3721,8 @@ function candidateReleaseWindow(
   if (dates === undefined || dates >= 2) return window;
   if (
     context.releasedSince === undefined &&
-    context.releasedUntil === undefined
+    context.releasedUntil === undefined &&
+    !plan.includeNewer
   ) {
     context.reporter.warning(
       "release_window_skipped",
@@ -3613,9 +3734,9 @@ function candidateReleaseWindow(
     exitCode: 2,
     code: "release_dates_unavailable",
     message:
-      "The provider catalog gives its priced models fewer than two distinct release dates, so --released-since and --released-until cannot be applied.",
+      "The provider catalog gives its priced models fewer than two distinct release dates, so --released-since, --released-until and --include-newer cannot be applied.",
     remedy:
-      "Pass --catalog-reference <url> with a model list that publishes release dates (for example https://ai-gateway.vercel.sh/v1/models), name the models to try with --candidate <id>, or remove --released-since and --released-until.",
+      "Pass --catalog-reference <url> with a model list that publishes release dates (for example https://ai-gateway.vercel.sh/v1/models), name the models to try with --candidate <id>, or remove those options.",
   });
 }
 
@@ -3687,6 +3808,7 @@ function replayCandidates(
     {
       top: plan.top,
       includeFreeModels: plan.includeFreeModels,
+      includeNewer: plan.includeNewer,
       ...(callable === undefined && allow.length === 0 ? {} : { allow }),
       deny: plan.denyModels,
       named: resolveNamedCandidates(plan, models),
@@ -3874,7 +3996,9 @@ function reportCandidateSelection(
     ) {
       context.reporter.warning(
         "shortlist_no_recent_candidates",
-        `Family ${family}: no model cheaper than the current model was released ${windowText} (${droppedByWindow} cheaper ${droppedByWindow === 1 ? "model" : "models"} left out); pass an earlier --released-since, or name models with --candidate.`,
+        plan.includeNewer
+          ? `Family ${family}: no model cheaper than the current model, or released after it, was released ${windowText} (${droppedByWindow} ${droppedByWindow === 1 ? "model" : "models"} left out); pass an earlier --released-since, or name models with --candidate.`
+          : `Family ${family}: no model cheaper than the current model was released ${windowText} (${droppedByWindow} cheaper ${droppedByWindow === 1 ? "model" : "models"} left out); pass an earlier --released-since, or name models with --candidate.`,
       );
     }
     const reasons = new Map<string, string>();
@@ -3898,7 +4022,9 @@ function reportCandidateSelection(
     throw new ProtocolError({
       exitCode: 2,
       code: "no_recent_candidates",
-      message: `No model cheaper than a recorded model was released ${windowText}, so there is nothing to replay.`,
+      message: plan.includeNewer
+        ? `No model cheaper than a recorded model, or released after it, was released ${windowText}, so there is nothing to replay.`
+        : `No model cheaper than a recorded model was released ${windowText}, so there is nothing to replay.`,
       remedy:
         "Pass an earlier --released-since (a date such as 2026-01-01, or a number of days such as 365d), name the models to try with --candidate <id>, or, if the catalog's release dates are placeholders, pass --catalog-reference <url> with a model list that publishes real ones.",
     });
@@ -3914,8 +4040,70 @@ function reportCandidateSelection(
         .map(([modelId, reason]) => `${modelId}: ${reason}`)
         .join("; ")}.`,
       remedy:
-        "Name models that cost less than the recorded models and support what each call site needs, or remove --candidate to use the automatic shortlist.",
+        "Name models that support what each call site needs, or remove --candidate to use the automatic shortlist.",
     });
+  }
+}
+
+// Said before any spend: a family where --include-newer can add nothing, and
+// each candidate that costs more, which is replayed but never opened as a
+// pull request.
+function reportNewerAndPricierCandidates(
+  context: PipelineContext,
+  plan: z.infer<typeof replayPlanSchema>,
+  known: readonly ModelCatalogEntry[],
+  candidates: readonly StepShortlist[],
+): void {
+  const recorded = (stepId: string) => {
+    const step = plan.steps.find((candidate) => candidate.stepId === stepId)!;
+    const resolution = resolveCurrentModel(known, step.currentModel);
+    return {
+      family: step.family,
+      model:
+        resolution.kind === "exact" || resolution.kind === "resolved"
+          ? resolution.model
+          : undefined,
+    };
+  };
+  if (plan.includeNewer) {
+    const warned = new Set<string>();
+    for (const { stepId } of candidates.filter(
+      ({ abstention }) => abstention === undefined,
+    )) {
+      const { family, model } = recorded(stepId);
+      if (model === undefined || typeof model.releasedAt === "number") continue;
+      const key = JSON.stringify([family, model.id]);
+      if (warned.has(key)) continue;
+      warned.add(key);
+      context.reporter.warning(
+        "newer_release_date_unknown",
+        `Family ${family}: the catalog gives the recorded model ${model.id} no release date, so --include-newer adds no models here; name models with --candidate.`,
+      );
+    }
+  }
+  const priced = withCurrentPricing(plan, known, candidates);
+  for (const [familyId, candidateIds] of [
+    ...pricierCandidatesByFamily(plan, priced),
+  ].sort(([left], [right]) => compareText(left, right))) {
+    for (const candidateId of [...candidateIds].sort(compareText)) {
+      const { candidateUsdPerMillion, recordedUsdPerMillion } = reportOnlyFor(
+        familyListPricing(plan, priced, familyId, candidateId),
+      )!;
+      // The recorded model whose price the candidate is compared with.
+      const recordedModel = candidates
+        .map(({ stepId }) => recorded(stepId))
+        .find(
+          ({ family, model }) =>
+            family === familyId &&
+            model !== undefined &&
+            blendedPrice(model) !== null &&
+            usdPerMillion(blendedPrice(model)!) === recordedUsdPerMillion,
+        )!.model!;
+      context.reporter.warning(
+        "report_only_candidate",
+        `Family ${familyId}: ${candidateId} costs more than the recorded model ${recordedModel.id} (${candidateUsdPerMillion} vs ${recordedUsdPerMillion} USD per million tokens); it is replayed, judged and reported, and rightmodeler will not open a pull request for it.`,
+      );
+    }
   }
 }
 
@@ -4089,22 +4277,13 @@ async function executeReplay(
     window,
     selection.emptiedByWindow,
   );
+  reportNewerAndPricierCandidates(context, plan, known, candidates);
   const referenceFamilyByStepId = referenceFamiliesByStep(
     plan,
     candidates,
     known,
   );
-  const currentPricingByStepId = new Map(
-    plan.steps.map((step) => {
-      const resolution = resolveCurrentModel(known, step.currentModel);
-      return [
-        step.stepId,
-        resolution.kind === "exact" || resolution.kind === "resolved"
-          ? resolution.model.pricing
-          : undefined,
-      ] as const;
-    }),
-  );
+  const storedCandidates = withCurrentPricing(plan, known, candidates);
   let externalEvaluator: EvaluatorProvider | undefined;
   let evaluatorIdentity: string | undefined;
   if (context.evaluator !== undefined) {
@@ -4141,6 +4320,23 @@ async function executeReplay(
     projectId: context.projectId,
     runId,
     authorizedTotalUsd: context.maxCostUsd,
+  });
+  const groupJudge = (candidateFamily: string, referenceFamily: string) => ({
+    rankedModels: pickJudges(judgeCatalog, {
+      candidateFamily,
+      referenceFamily,
+    }).map((judgeModel) => ({
+      judgeModel,
+      supportsStructuredOutput:
+        isPlanRouteKind(routes.judge.provider.providerId) ||
+        judgeCatalog.find(({ id }) => id === judgeModel)!
+          .supportsStructuredOutput,
+      ...judgeLimits(judgeCatalog, judgeModel),
+    })),
+    warning: (code: string, message: string) =>
+      context.reporter.warning(code, message),
+    providerId: routes.judge.provider.providerId,
+    chat: judgeChat(routes.judge.provider, judgeCatalog),
   });
   let completed = 0;
   let skipped = 0;
@@ -4185,23 +4381,7 @@ async function executeReplay(
       const judge =
         referenceFamily === undefined
           ? undefined
-          : {
-              rankedModels: pickJudges(judgeCatalog, {
-                candidateFamily,
-                referenceFamily,
-              }).map((judgeModel) => ({
-                judgeModel,
-                supportsStructuredOutput:
-                  isPlanRouteKind(routes.judge.provider.providerId) ||
-                  judgeCatalog.find(({ id }) => id === judgeModel)!
-                    .supportsStructuredOutput,
-                ...judgeLimits(judgeCatalog, judgeModel),
-              })),
-              warning: (code: string, message: string) =>
-                context.reporter.warning(code, message),
-              providerId: routes.judge.provider.providerId,
-              chat: judgeChat(routes.judge.provider, judgeCatalog),
-            };
+          : groupJudge(candidateFamily, referenceFamily);
       const result = await replayModeA({
         steps: replaySteps(split),
         cases: plan.cases,
@@ -4266,13 +4446,69 @@ async function executeReplay(
       }
     }
   };
+  // The judge's preference for candidates that cost more than the recorded
+  // model, once per (candidate family, reference family) group as gate
+  // judging runs. Families with no such candidate make no call.
+  const runPreferences = async (): Promise<void> => {
+    const pricierByFamily = pricierCandidatesByFamily(plan, storedCandidates);
+    const groups = new Map<
+      string,
+      { readonly candidateFamily: string; readonly referenceFamily: string }
+    >();
+    for (const { stepId, candidates: stepCandidates } of candidates) {
+      const familyId = plan.steps.find(
+        (step) => step.stepId === stepId,
+      )?.family;
+      for (const { id, family: candidateFamily } of stepCandidates) {
+        if (familyId === undefined || !pricierByFamily.get(familyId)?.has(id)) {
+          continue;
+        }
+        const group = {
+          candidateFamily,
+          referenceFamily: referenceFamilyByStepId.get(stepId)!,
+        };
+        groups.set(JSON.stringify(group), group);
+      }
+    }
+    for (const { candidateFamily, referenceFamily } of groups.values()) {
+      const pricier = [...pricierByFamily].flatMap(([familyId, ids]) => {
+        const stepIds = plan.steps
+          .filter(
+            ({ stepId, family }) =>
+              family === familyId &&
+              referenceFamilyByStepId.get(stepId) === referenceFamily,
+          )
+          .map(({ stepId }) => stepId);
+        const candidateIds = [
+          ...new Set(
+            candidates
+              .filter(({ stepId }) => stepIds.includes(stepId))
+              .flatMap(({ candidates: stepCandidates }) => stepCandidates)
+              .filter(
+                ({ id, family }) => family === candidateFamily && ids.has(id),
+              )
+              .map(({ id }) => id),
+          ),
+        ];
+        return candidateIds.length === 0 ? [] : [{ stepIds, candidateIds }];
+      });
+      await replayPreferences({
+        steps: replaySteps("holdout"),
+        cases: plan.cases,
+        pricier,
+        judge: groupJudge(candidateFamily, referenceFamily),
+        store: context.store,
+        budget,
+      });
+    }
+  };
 
   try {
     await runCells("shortlist", candidates);
     const ledger = await readPipelineLedger(context);
     const shortlistVerdicts = aggregate(
       await materializeAggregationFacts(
-        context,
+        context.release.gate,
         ledger,
         plan,
         candidates,
@@ -4316,6 +4552,11 @@ async function executeReplay(
       }),
     }));
     await runCells("holdout", holdoutCandidates);
+    // After every gate cell, so preference spend never competes with gate
+    // work. Under an external evaluator the readout is not measured.
+    if (externalEvaluator === undefined) {
+      await runPreferences();
+    }
   } finally {
     warnSubstitutedResponses(context, substituted);
   }
@@ -4327,13 +4568,7 @@ async function executeReplay(
     ...(plan.namedCandidates.length === 0
       ? {}
       : { namedCandidates: plan.namedCandidates }),
-    candidates: candidates.map((assignment) => {
-      const pricing = currentPricingByStepId.get(assignment.stepId);
-      return {
-        ...assignment,
-        ...(pricing === undefined ? {} : { currentPricing: pricing }),
-      };
-    }),
+    candidates: storedCandidates,
     evaluation: evaluation(),
     familyBlocks: [...blockedCellsByFamily.entries()]
       .sort(([left], [right]) => compareText(left, right))
@@ -4358,16 +4593,41 @@ async function executeAggregate(
   const replay = await loadReplayOutput(context);
   const ceilings = await loadReferenceCeilings(context, plan);
   const ledger = await readPipelineLedger(context);
+  const { allVerdicts, families } = await familyOutcomesFromLedger(
+    ledger,
+    plan,
+    replay,
+    ceilings,
+    context.release.gate,
+  );
+  await writeFamilyVerdicts(context, families);
+  const key = artifactKey(context, "aggregate", `${inputDigestValue}-${runId}`);
+  await putImmutableJson(context.store, key, { allVerdicts, families });
+  return key;
+}
+
+type PreferenceCaseOutcome = PreferenceJudgment["outcome"] | "unanswered";
+
+// Verdicts, gates and selection come from executions and gate assessments
+// only. The screening rows and the judge preference are attached afterwards
+// and read nothing back into them.
+export async function familyOutcomesFromLedger(
+  ledger: Ledger,
+  plan: z.infer<typeof replayPlanSchema>,
+  replay: z.infer<typeof replayOutputSchema>,
+  ceilings: readonly ReferenceCeiling[],
+  policy: ReleaseGatePolicy,
+): Promise<{ allVerdicts: FamilyVerdict[]; families: FamilyOutcome[] }> {
   const allVerdicts = aggregate(
     await materializeAggregationFacts(
-      context,
+      policy,
       ledger,
       plan,
       replay.candidates,
       replay.evaluation,
       ceilings,
     ),
-    aggregateOptions(context.release.gate),
+    aggregateOptions(policy),
     ledger.cascadeFindings,
   );
   const families = buildFamilyOutcomes(
@@ -4376,12 +4636,215 @@ async function executeAggregate(
     replay.candidates,
     replay.familyBlocks,
     ceilings,
-    context.release.gate,
+    policy,
+  ).map((family): FamilyOutcome => {
+    const readout = (candidateId: string, split: "shortlist" | "holdout") =>
+      replay.evaluation.evaluatorKind === "judge"
+        ? preferenceReadout(ledger, plan, family.familyId, candidateId, split)
+        : ({ status: "not_measured", reason: "external_evaluator" } as const);
+    const costsMore = (candidateId: string) =>
+      reportOnlyFor(
+        familyListPricing(
+          plan,
+          replay.candidates,
+          family.familyId,
+          candidateId,
+        ),
+      ) !== undefined;
+    const screening = screeningRows(
+      plan,
+      replay.candidates,
+      allVerdicts,
+      family,
+      (candidateId) =>
+        costsMore(candidateId) ? readout(candidateId, "shortlist") : undefined,
+    );
+    // Only a candidate that ran on the held-out half has a held-out readout.
+    const winner =
+      family.selection.status === "selected" ||
+      family.selection.status === "holdout_failed"
+        ? family.selection.confirmedCandidateId
+        : undefined;
+    return {
+      ...family,
+      ...(screening === undefined ? {} : { screening }),
+      ...(winner !== undefined && costsMore(winner)
+        ? { preference: readout(winner, "holdout") }
+        : {}),
+    };
+  });
+  return { allVerdicts, families };
+}
+
+// One row per candidate of the family from its shortlist-half verdict. A
+// family that stopped before selection carries a placeholder verdict with no
+// cases and gets no rows. Rows are written only when candidates were named
+// or --include-newer was passed, so a default run's outcomes stay as they were.
+function screeningRows(
+  plan: z.infer<typeof replayPlanSchema>,
+  candidates: z.infer<typeof replayOutputSchema>["candidates"],
+  allVerdicts: readonly FamilyVerdict[],
+  family: FamilyOutcome,
+  preference: (candidateId: string) => PreferenceReadout | undefined,
+): FamilyOutcome["screening"] {
+  if (
+    (plan.namedCandidates.length === 0 && !plan.includeNewer) ||
+    family.verdict.caseIds.length === 0
+  ) {
+    return undefined;
+  }
+  const passed = new Set(family.selection.shortlistedCandidateIds);
+  const winner =
+    family.selection.status === "no_shortlist_passer"
+      ? undefined
+      : family.selection.confirmedCandidateId;
+  const rows = allVerdicts
+    .filter(
+      (verdict) =>
+        verdict.familyId === family.familyId &&
+        verdict.corpusSplit === "shortlist",
+    )
+    .sort(
+      (left, right) =>
+        left.candidateCostUsd - right.candidateCostUsd ||
+        compareText(left.candidateId, right.candidateId),
+    )
+    .map((verdict) => {
+      const kind = verdict.evaluatorKinds.find(
+        ({ evaluatorKind }) => evaluatorKind === verdict.weakestEvaluatorKind,
+      );
+      const model = familyListPricing(
+        plan,
+        candidates,
+        family.familyId,
+        verdict.candidateId,
+      ).candidate;
+      const readout = preference(verdict.candidateId);
+      return {
+        candidateId: verdict.candidateId,
+        usdPerMillion:
+          model === null
+            ? null
+            : usdPerMillion(blendedPrice({ pricing: model })!),
+        costsMore: readout !== undefined,
+        passes: kind?.passes ?? 0,
+        trials: kind?.trials ?? 0,
+        passedScreen: passed.has(verdict.candidateId),
+        outcome:
+          verdict.candidateId === winner
+            ? ("winner" as const)
+            : passed.has(verdict.candidateId)
+              ? ("not_sent_to_holdout" as const)
+              : ("screened_out" as const),
+        ...(readout === undefined ? {} : { preference: readout }),
+      };
+    });
+  return rows.length === 0 ? undefined : rows;
+}
+
+// The judge's preference on the cases where the candidate's answer was not
+// judged equivalent to the accepted output. Only Mode A replay cases of the
+// split count; Mode B confirmation executions never get a preference call.
+function preferenceReadout(
+  ledger: Ledger,
+  plan: z.infer<typeof replayPlanSchema>,
+  familyId: string,
+  candidateId: string,
+  split: "shortlist" | "holdout",
+): PreferenceReadout {
+  const evidenceQuestionByStep = new Map(
+    plan.steps
+      .filter((step) => step.family === familyId)
+      .map(({ stepId, evidenceQuestionId }) => [stepId, evidenceQuestionId]),
   );
-  await writeFamilyVerdicts(context, families);
-  const key = artifactKey(context, "aggregate", `${inputDigestValue}-${runId}`);
-  await putImmutableJson(context.store, key, { allVerdicts, families });
-  return key;
+  const acceptedByCase = new Map(
+    plan.cases.map((item) => [
+      JSON.stringify([item.stepId, item.caseId]),
+      recordedAnswerText(item.referenceOutput),
+    ]),
+  );
+  const differing = new Set(
+    ledger.assessments
+      .filter(
+        ({ metricName, evaluatorIdentity, passed }) =>
+          metricName === "replacement-quality" &&
+          evaluatorIdentity === undefined &&
+          !passed,
+      )
+      .map(({ executionId }) => executionId),
+  );
+  const preferences = new Map<string, PreferenceJudgment>();
+  for (const fact of [...ledger.preferences].sort((left, right) =>
+    compareText(left.preferenceId, right.preferenceId),
+  )) {
+    if (
+      fact.rubricVersion === PREFERENCE_RUBRIC_VERSION &&
+      !preferences.has(fact.executionId)
+    ) {
+      preferences.set(fact.executionId, fact);
+    }
+  }
+  const cases = ledger.executions
+    .filter(
+      (execution) =>
+        execution.selectionStage === split &&
+        execution.candidateId === candidateId &&
+        evidenceQuestionByStep.get(execution.stepId) ===
+          execution.evidenceQuestionId &&
+        execution.terminalOutcome === "success" &&
+        execution.attribution === "ok" &&
+        typeof execution.finalOutput === "string" &&
+        differing.has(execution.executionId) &&
+        acceptedByCase.has(
+          JSON.stringify([execution.stepId, execution.caseId]),
+        ),
+    )
+    .sort(
+      (left, right) =>
+        compareText(left.caseId, right.caseId) ||
+        compareText(left.executionId, right.executionId),
+    )
+    .map((execution) => {
+      const fact = preferences.get(execution.executionId);
+      return {
+        caseId: execution.caseId,
+        outcome: (fact?.outcome ?? "unanswered") as PreferenceCaseOutcome,
+        judgeModel: fact?.judgeModel,
+        candidateLonger:
+          (execution.finalOutput as string).length >
+          acceptedByCase.get(
+            JSON.stringify([execution.stepId, execution.caseId]),
+          )!.length,
+      };
+    });
+  const count = (outcome: PreferenceCaseOutcome) =>
+    cases.filter((item) => item.outcome === outcome).length;
+  const candidate = count("candidate");
+  const accepted = count("accepted");
+  const decisive = candidate + accepted;
+  // Too few decisive cases say nothing either way; the interval is shown
+  // only from six on.
+  const interval = decisive >= 6 ? wilson(candidate, decisive) : undefined;
+  return {
+    status: "measured",
+    split,
+    judgeModels: [
+      ...new Set(cases.flatMap(({ judgeModel }) => judgeModel ?? [])),
+    ].sort(compareText),
+    asked: cases.length,
+    candidate,
+    accepted,
+    noPreference: count("no_preference"),
+    inconsistent: count("inconsistent"),
+    unanswered: count("unanswered"),
+    candidateLongerWhenPreferred: cases.filter(
+      (item) => item.outcome === "candidate" && item.candidateLonger,
+    ).length,
+    ...(interval === undefined
+      ? {}
+      : { interval: { lower: interval.lower, upper: interval.upper } }),
+    cases: cases.map(({ caseId, outcome }) => ({ caseId, outcome })),
+  };
 }
 
 function buildFamilyOutcomes(
@@ -4468,26 +4931,181 @@ function buildFamilyOutcomes(
       continue;
     }
     const gates = evaluateGates([verdict], policy);
-    const effectiveRecommendation =
-      verdict.decision === "recommend" &&
-      selection.status === "selected" &&
-      gates.every(({ pass }) => pass);
-    const decisionDisplay =
-      verdict.decision === "recommend" && !effectiveRecommendation
-        ? "recommend (gated)"
-        : verdict.decision;
+    const reportOnly = reportOnlyFor(
+      familyListPricing(plan, candidates, familyId, verdict.candidateId),
+    );
     const outcome: FamilyOutcome = {
       familyId,
       verdict,
       referenceCeiling,
       selection,
       gates,
-      decisionDisplay,
-      effectiveRecommendation,
+      ...familyDecision(verdict, selection, gates, reportOnly),
+      ...(reportOnly === undefined ? {} : { reportOnly }),
     };
     families.push(outcome);
   }
   return families;
+}
+
+// Display precedence: abstain, then "recommend (unconfirmed)" (set by the
+// confirm stage), then "recommend (gated)", then "recommend (report only)".
+export function familyDecision(
+  verdict: FamilyVerdict,
+  selection: WinnerSelection,
+  gates: readonly GateResult[],
+  reportOnly: FamilyOutcome["reportOnly"],
+): Pick<FamilyOutcome, "decisionDisplay" | "effectiveRecommendation"> {
+  if (verdict.decision !== "recommend") {
+    return {
+      decisionDisplay: verdict.decision,
+      effectiveRecommendation: false,
+    };
+  }
+  if (selection.status !== "selected" || !gates.every(({ pass }) => pass)) {
+    return {
+      decisionDisplay: "recommend (gated)",
+      effectiveRecommendation: false,
+    };
+  }
+  return reportOnly === undefined
+    ? { decisionDisplay: "recommend", effectiveRecommendation: true }
+    : {
+        decisionDisplay: "recommend (report only)",
+        effectiveRecommendation: false,
+      };
+}
+
+export function isReportOnlyRecommendation(
+  family: Pick<FamilyOutcome, "decisionDisplay">,
+): boolean {
+  return family.decisionDisplay === "recommend (report only)";
+}
+
+// A report-only family cleared every gate as well; only its list price keeps
+// it from being an effective recommendation. Confirmation and the blocked
+// diagnosis treat it like one.
+export function clearedEveryGate(
+  family: Pick<FamilyOutcome, "decisionDisplay" | "effectiveRecommendation">,
+): boolean {
+  return family.effectiveRecommendation || isReportOnlyRecommendation(family);
+}
+
+// List prices of the family's candidate and of the model each call site
+// records, as the replay stage resolved them in the catalog.
+function familyListPricing(
+  plan: z.infer<typeof replayPlanSchema>,
+  candidates: readonly {
+    readonly stepId: string;
+    readonly candidates: readonly Pick<ModelCatalogEntry, "id" | "pricing">[];
+    readonly currentPricing?: ModelPricing | null;
+  }[],
+  familyId: string,
+  candidateId: string,
+): {
+  readonly candidateId: string;
+  readonly candidate: ModelPricing | null;
+  readonly callSites: readonly {
+    readonly stepId: string;
+    readonly recordedPricing: ModelPricing | null;
+  }[];
+} {
+  const steps = plan.steps.filter((step) => step.family === familyId);
+  const assignments = steps.flatMap(
+    ({ stepId }) =>
+      candidates.find((assignment) => assignment.stepId === stepId) ?? [],
+  );
+  return {
+    candidateId,
+    candidate:
+      assignments
+        .flatMap((assignment) => assignment.candidates)
+        .find(({ id }) => id === candidateId)?.pricing ?? null,
+    callSites: steps.map(({ stepId }) => ({
+      stepId,
+      recordedPricing:
+        assignments.find((assignment) => assignment.stepId === stepId)
+          ?.currentPricing ?? null,
+    })),
+  };
+}
+
+// Report only when the candidate costs more than the recorded model at any
+// call site. An unknown price never labels a family report only: a store
+// written before this rule existed holds only cheaper candidates.
+export function reportOnlyFor(
+  pricing: ReturnType<typeof familyListPricing>,
+): FamilyOutcome["reportOnly"] {
+  const pricier = pricing.callSites.filter(
+    ({ recordedPricing }) =>
+      costsMoreThanRecorded(pricing.candidate, recordedPricing) === true,
+  );
+  if (pricier.length === 0) return undefined;
+  const prices = pricierThanRecorded(
+    applyListPrices(pricing.candidateId, pricing.candidate, pricier),
+  )!;
+  return {
+    reason: "candidate_costs_more",
+    candidateId: pricing.candidateId,
+    ...prices,
+  };
+}
+
+// Each shortlist with the list price of the model its call site records, as
+// the catalog resolves it. A model the catalog cannot resolve to one entry
+// gets no price.
+function withCurrentPricing(
+  plan: z.infer<typeof replayPlanSchema>,
+  known: readonly ModelCatalogEntry[],
+  candidates: readonly StepShortlist[],
+): (StepShortlist & { currentPricing?: ModelPricing | null })[] {
+  return candidates.map((assignment) => {
+    const step = plan.steps.find(({ stepId }) => stepId === assignment.stepId);
+    const resolution =
+      step === undefined
+        ? undefined
+        : resolveCurrentModel(known, step.currentModel);
+    return {
+      ...assignment,
+      ...(resolution?.kind === "exact" || resolution?.kind === "resolved"
+        ? { currentPricing: resolution.model.pricing }
+        : {}),
+    };
+  });
+}
+
+// The candidates of each family that cost more than the recorded model at a
+// call site with a known price. The preference pass and the estimate both
+// read this set, so the estimate prices exactly the calls the run makes.
+function pricierCandidatesByFamily(
+  plan: z.infer<typeof replayPlanSchema>,
+  candidates: Parameters<typeof familyListPricing>[1],
+): Map<string, Set<string>> {
+  return new Map(
+    Object.keys(plan.sampleSizes).map((familyId) => {
+      const ids = new Set(
+        plan.steps
+          .filter((step) => step.family === familyId)
+          .flatMap(
+            ({ stepId }) =>
+              candidates.find((assignment) => assignment.stepId === stepId)
+                ?.candidates ?? [],
+          )
+          .map(({ id }) => id),
+      );
+      return [
+        familyId,
+        new Set(
+          [...ids].filter(
+            (id) =>
+              reportOnlyFor(
+                familyListPricing(plan, candidates, familyId, id),
+              ) !== undefined,
+          ),
+        ),
+      ] as const;
+    }),
+  );
 }
 
 function familyCandidates(
@@ -4681,7 +5299,7 @@ async function executeConfirm(
     initial.families
       .filter(
         (family) =>
-          family.effectiveRecommendation &&
+          clearedEveryGate(family) &&
           familyNeedsConfirmation(family.familyId, plan, reconciled.records),
       )
       .map(({ familyId }) => familyId),
@@ -4955,26 +5573,16 @@ async function executeConfirm(
 
   const ledger = await readPipelineLedger(context);
   const ceilings = await loadReferenceCeilings(context, plan);
-  const allVerdicts = aggregate(
-    await materializeAggregationFacts(
-      context,
-      ledger,
-      plan,
-      replay.candidates,
-      replay.evaluation,
-      ceilings,
-    ),
-    aggregateOptions(context.release.gate),
-    ledger.cascadeFindings,
-  );
-  const families = buildFamilyOutcomes(
+  // Mode B makes no preference calls; the readout comes from the Mode A
+  // replay cases, as in the aggregate stage.
+  const { allVerdicts, families: outcomes } = await familyOutcomesFromLedger(
+    ledger,
     plan,
-    allVerdicts,
-    replay.candidates,
-    replay.familyBlocks,
+    replay,
     ceilings,
     context.release.gate,
-  ).map((family) => {
+  );
+  const families = outcomes.map((family) => {
     const confirmation = confirmations.get(family.familyId);
     if (confirmation !== undefined) {
       const abstainReason = confirmationAbstentions.get(family.familyId);
@@ -5394,7 +6002,7 @@ async function persistEvaluatorMetrics(
 }
 
 async function materializeAggregationFacts(
-  context: PipelineContext,
+  policy: ReleaseGatePolicy,
   ledger: Ledger,
   plan: z.infer<typeof replayPlanSchema>,
   candidates: readonly StepShortlist[],
@@ -5500,7 +6108,7 @@ async function materializeAggregationFacts(
               )!,
             }
           : {}),
-        gatePolicyVersion: context.release.gate.gatePolicyVersion,
+        gatePolicyVersion: policy.gatePolicyVersion,
         familyId: family,
         candidateFamily: selected.family,
         evaluatorKind: evaluation.evaluatorKind,
@@ -6263,13 +6871,33 @@ interface ReportData {
     eventCount: number;
   }>;
   codeContext?: CodeContext;
+  // Present only when candidates were named or one costs more, so a report
+  // from a default run is unchanged.
+  candidates?: {
+    passFraction: number;
+    costsMore: CostsMoreRow[];
+  };
 }
 
-function blockedFamilyDiagnosis(
+interface CostsMoreRow {
+  familyId: string;
+  candidateId: string;
+  // Each distinct recorded model with its own blended list price, so every
+  // number in the row sits beside the model it belongs to.
+  recordedModels: { modelId: string; usdPerMillion: number | null }[];
+  decision: string;
+  split: "shortlist" | "holdout";
+  candidateUsdPerMillion: number;
+  candidateCostPerCaseUsd: number | null;
+  recordedCostPerCaseUsd: number | null;
+  preference?: PreferenceReadout;
+}
+
+export function blockedFamilyDiagnosis(
   family: FamilyOutcome,
   aggregationFacts: readonly AggregationFact[],
 ): ReportData["blockedFamilies"][number] | undefined {
-  if (family.effectiveRecommendation || family.verdict.decision === "reject") {
+  if (clearedEveryGate(family) || family.verdict.decision === "reject") {
     return undefined;
   }
   const reason = family.verdict.abstainReason?.reason;
@@ -6665,7 +7293,7 @@ async function buildReport(
   const replay = await loadReplayOutput(context);
   const replayedCorpus = await resolveCheckpointedPipelineCorpus(context);
   const aggregationFacts = await materializeAggregationFacts(
-    context,
+    context.release.gate,
     ledger,
     plan,
     replay.candidates,
@@ -6678,6 +7306,36 @@ async function buildReport(
     auditWorksheetSchema,
   );
   const codeContext = await reportCodeContext(context);
+  const receipts = familyReceipts(
+    ledger,
+    plan,
+    replay,
+    replayedCorpus,
+    verdicts,
+  );
+  // A screened candidate's measured cost comes from its own shortlist-half
+  // verdict, which names the candidate whose executions are counted.
+  const shortlistVerdicts = decisionOutput.allVerdicts.filter(
+    ({ corpusSplit }) => corpusSplit === "shortlist",
+  );
+  const screenedReceipts = familyReceipts(
+    ledger,
+    plan,
+    replay,
+    replayedCorpus,
+    shortlistVerdicts,
+  ).map((receipt, index) => ({
+    ...receipt,
+    candidateId: shortlistVerdicts[index]!.candidateId,
+  }));
+  const candidates = reportCandidates(
+    decisionOutput.families,
+    plan,
+    replay.candidates,
+    receipts,
+    screenedReceipts,
+    context.release.gate.passFraction,
+  );
   return {
     verdicts,
     families: decisionOutput.families,
@@ -6696,7 +7354,7 @@ async function buildReport(
     stratumWeights: { basis: "corpus_only", weights: corpus.strata },
     caps: [
       { name: "top-N shortlist", value: plan.top },
-      ...candidateSelectionCaps(replay),
+      ...candidateSelectionCaps(plan, replay),
       { name: "audit sample size", value: worksheet.cases.length },
       ...Object.entries(plan.sampleSizes).map(([family, value]) => ({
         name: "replay sample size",
@@ -6733,13 +7391,14 @@ async function buildReport(
       ),
     ],
     candidateErrors: candidateErrorReport(ledger, plan, replay),
-    receipts: familyReceipts(ledger, plan, replay, replayedCorpus, verdicts),
+    receipts,
     blockedFamilies: decisionOutput.families.flatMap((family) => {
       const blocked = blockedFamilyDiagnosis(family, aggregationFacts);
       return blocked === undefined ? [] : [blocked];
     }),
     apply: lifecycleReport(ledger.lifecycleEvents),
     ...(codeContext === undefined ? {} : { codeContext }),
+    ...(candidates === undefined ? {} : { candidates }),
   };
 }
 
@@ -6856,6 +7515,9 @@ function renderReport(report: ReportData): string {
         `| ${receipt.familyId} | ${formatUsdPerCase(receipt.incumbentCostPerCaseUsd)} | ${formatUsdPerCase(receipt.winnerCostPerCaseUsd)} | ${formatDeltaPct(receipt.costDeltaPct)} | ${formatLatencyMs(receipt.winnerLatencyP50Ms)} |`,
     ),
     "",
+    ...(report.candidates === undefined
+      ? []
+      : candidateSections(report.families, report.candidates)),
     "## Spend",
     "",
     `Total: $${report.spend.totalCostUsd.toFixed(8)} across ${report.spend.events} events.`,
@@ -6896,6 +7558,252 @@ function renderReport(report: ReportData): string {
   if (report.codeContext !== undefined)
     lines.push(...renderCodeContext(report.codeContext), "");
   return lines.join("\n");
+}
+
+// The data of the two candidate sections, or undefined when the report has
+// neither: no candidates were named and none costs more.
+export function reportCandidates(
+  families: readonly FamilyOutcome[],
+  plan: z.infer<typeof replayPlanSchema>,
+  candidates: z.infer<typeof replayOutputSchema>["candidates"],
+  receipts: readonly FamilyReceipt[],
+  screenedReceipts: readonly (FamilyReceipt & { candidateId: string })[],
+  passFraction: number,
+): ReportData["candidates"] {
+  const costsMore = costsMoreRows(
+    families,
+    plan,
+    candidates,
+    receipts,
+    screenedReceipts,
+  );
+  return costsMore.length === 0 &&
+    families.every(({ screening }) => screening === undefined)
+    ? undefined
+    : { passFraction, costsMore };
+}
+
+// Rows for the section on candidates that cost more: each family's held-out
+// winner that costs more, and each screened candidate that costs more and did
+// not run on the held-out half.
+function costsMoreRows(
+  families: readonly FamilyOutcome[],
+  plan: z.infer<typeof replayPlanSchema>,
+  candidates: z.infer<typeof replayOutputSchema>["candidates"],
+  receipts: readonly FamilyReceipt[],
+  screenedReceipts: readonly (FamilyReceipt & { candidateId: string })[],
+): CostsMoreRow[] {
+  return families.flatMap((family) => {
+    const recordedModels = [
+      ...new Map(
+        plan.steps
+          .filter((step) => step.family === family.familyId)
+          .flatMap(({ stepId, currentModel }) => {
+            const assignment = candidates.find(
+              (entry) => entry.stepId === stepId,
+            );
+            const modelId = assignment?.resolvedCurrentModelId ?? currentModel;
+            if (modelId === null || modelId === undefined) return [];
+            const price = blendedPrice({
+              pricing: assignment?.currentPricing ?? null,
+            });
+            const recorded = {
+              modelId,
+              usdPerMillion: price === null ? null : usdPerMillion(price),
+            };
+            return [
+              [`${modelId} ${recorded.usdPerMillion}`, recorded] as const,
+            ];
+          }),
+      ).values(),
+    ].sort(
+      (left, right) =>
+        compareText(left.modelId, right.modelId) ||
+        (left.usdPerMillion ?? -1) - (right.usdPerMillion ?? -1),
+    );
+    const row = (
+      candidateId: string,
+      decision: string,
+      split: CostsMoreRow["split"],
+      preference: PreferenceReadout | undefined,
+      measured: FamilyReceipt | undefined,
+    ): CostsMoreRow[] => {
+      const prices = reportOnlyFor(
+        familyListPricing(plan, candidates, family.familyId, candidateId),
+      );
+      return prices === undefined
+        ? []
+        : [
+            {
+              familyId: family.familyId,
+              candidateId,
+              recordedModels,
+              decision,
+              split,
+              candidateUsdPerMillion: prices.candidateUsdPerMillion,
+              candidateCostPerCaseUsd: measured?.winnerCostPerCaseUsd ?? null,
+              recordedCostPerCaseUsd: measured?.incumbentCostPerCaseUsd ?? null,
+              ...(preference === undefined ? {} : { preference }),
+            },
+          ];
+    };
+    const winner =
+      family.preference !== undefined &&
+      (family.selection.status === "selected" ||
+        family.selection.status === "holdout_failed")
+        ? family.selection.confirmedCandidateId
+        : undefined;
+    return [
+      ...(winner === undefined
+        ? []
+        : row(
+            winner,
+            family.decisionDisplay,
+            "holdout",
+            family.preference,
+            receipts.find(({ familyId }) => familyId === family.familyId),
+          )),
+      ...(family.screening ?? [])
+        .filter(
+          ({ candidateId, costsMore }) => costsMore && candidateId !== winner,
+        )
+        .flatMap((screened) =>
+          row(
+            screened.candidateId,
+            screeningOutcome(screened.outcome, family.decisionDisplay),
+            "shortlist",
+            screened.preference,
+            screenedReceipts.find(
+              (receipt) =>
+                receipt.familyId === family.familyId &&
+                receipt.candidateId === screened.candidateId,
+            ),
+          ),
+        ),
+    ];
+  });
+}
+
+export function candidateSections(
+  families: readonly FamilyOutcome[],
+  candidates: NonNullable<ReportData["candidates"]>,
+): string[] {
+  const screened = families.flatMap((family) =>
+    family.screening === undefined ? [] : [{ family, rows: family.screening }],
+  );
+  const counts = [...new Set(screened.map(({ rows }) => rows.length))];
+  const adjustment =
+    counts.length === 1
+      ? `${counts[0]} candidate${counts[0] === 1 ? "" : "s"}`
+      : `the number of candidates in the family (${screened.map(({ family, rows }) => `${family.familyId}: ${rows.length}`).join("; ")})`;
+  return [
+    ...(screened.length === 0
+      ? []
+      : [
+          "## Candidate screening (shortlist half)",
+          "",
+          `Screening results, not release gates. Each candidate's agreement on the shortlist half must reach ${candidates.passFraction} to stay in the running. Only the cheapest candidate by list price that passes goes on to the held-out half, where the release gates apply with a lower bound adjusted for ${adjustment}. A candidate that passed the screen but was not sent to the held-out half has no release verdict; name it alone with --candidate to get one.`,
+          "",
+          "| Family | Candidate | List price (USD per million tokens) | Agreement | Screen | Outcome | Judge preference on differing cases |",
+          "| --- | --- | --- | --- | --- | --- | --- |",
+          ...screened.flatMap(({ family, rows }) =>
+            rows.map(
+              (row) =>
+                `| ${family.familyId} | ${row.candidateId} | ${row.usdPerMillion ?? "n/a"} | ${row.passes}/${row.trials} (${formatRate(row.trials === 0 ? 0 : row.passes / row.trials)}) | ${row.passedScreen ? "pass" : "fail"} | ${screeningOutcome(row.outcome, family.decisionDisplay)} | ${row.costsMore && row.preference !== undefined ? formatPreferenceCell(row.preference) : "not asked: does not cost more"} |`,
+            ),
+          ),
+          "",
+        ]),
+    ...(candidates.costsMore.length === 0
+      ? []
+      : [
+          "## Candidates that cost more than the recorded model",
+          "",
+          "Report only. These candidates have a higher list price than the recorded model, so rightmodeler replays, judges and reports them but does not open a pull request for them, and apply refuses with candidate_costs_more. To make the change, edit the model identifier by hand. List prices are blended USD per million tokens, input weighted three to one over output. Measured cost is per case over the cases that candidate was replayed on: both halves for a candidate that ran on the held-out half, the shortlist half otherwise. The judge preference is the judge's opinion: on each case where the candidate's answer was not judged equivalent to the accepted output, a judge from another vendor was shown the request and both answers under neutral labels, in both orders, and asked which serves the request better. It is asked only on those cases, so it says nothing about the rest. It is not ground truth and not a release gate.",
+          "",
+          "| Family | Candidate | Recorded model (list price) | Decision | Candidate list price | Measured $/case, candidate vs recorded | Judge | Judge preference on differing cases (held-out half) |",
+          "| --- | --- | --- | --- | --- | --- | --- | --- |",
+          ...candidates.costsMore.map(
+            (row) =>
+              `| ${row.familyId} | ${row.candidateId} | ${row.recordedModels.map(({ modelId, usdPerMillion }) => `${modelId} (${usdPerMillion ?? "no list price"})`).join(", ")} | ${row.decision} | ${row.candidateUsdPerMillion} | ${formatUsdPerCase(row.candidateCostPerCaseUsd)} vs ${formatUsdPerCase(row.recordedCostPerCaseUsd)} | ${preferenceJudges(row.preference)} | ${row.split === "holdout" ? preferenceCell(row.preference) : `not run on the held-out half; shortlist half: ${preferenceCell(row.preference)}`} |`,
+          ),
+          "",
+          ...candidates.costsMore.map(
+            (row) =>
+              `- ${row.familyId}, ${row.candidateId} (${row.split === "holdout" ? "held-out" : "shortlist"} half): ${preferenceCases(row.preference)}`,
+          ),
+          "",
+        ]),
+  ];
+}
+
+function screeningOutcome(
+  outcome: NonNullable<FamilyOutcome["screening"]>[number]["outcome"],
+  decisionDisplay: FamilyOutcome["decisionDisplay"],
+): string {
+  return outcome === "winner"
+    ? `winner on held-out cases: ${decisionDisplay}`
+    : outcome === "not_sent_to_holdout"
+      ? "passed; not sent to the held-out half: a cheaper candidate passed"
+      : "screened out";
+}
+
+const PREFERENCE_NOT_MEASURED =
+  "not measured: an external evaluator grades this run";
+
+// Every bucket over all differing cases, and an interval only on the
+// decisive ones; never a bare percentage.
+export function formatPreferenceCell(readout: PreferenceReadout): string {
+  if (readout.status === "not_measured") return PREFERENCE_NOT_MEASURED;
+  if (readout.asked === 0) return "no differing cases";
+  const decisive = readout.candidate + readout.accepted;
+  const interval = readout.interval;
+  return [
+    `prefers candidate ${readout.candidate} of ${readout.asked} (accepted ${readout.accepted}, no preference ${readout.noPreference}, changed with order ${readout.inconsistent})`,
+    readout.unanswered > 0 ? `, unanswered ${readout.unanswered}` : "",
+    interval === undefined
+      ? "; too few decisive cases to indicate a preference"
+      : `; ${readout.candidate} of ${decisive} decisive, 95% Wilson ${interval.lower.toFixed(2)} to ${interval.upper.toFixed(2)}${interval.lower <= 0.5 && interval.upper >= 0.5 ? ", consistent with no preference" : ""}`,
+    readout.candidate > 0
+      ? `; candidate answer longer in ${readout.candidateLongerWhenPreferred} of the ${readout.candidate}`
+      : "",
+  ].join("");
+}
+
+function preferenceCell(readout: PreferenceReadout | undefined): string {
+  return readout === undefined ? "" : formatPreferenceCell(readout);
+}
+
+function preferenceJudges(readout: PreferenceReadout | undefined): string {
+  if (readout === undefined) return "";
+  if (readout.status === "not_measured") return "external evaluator";
+  return readout.judgeModels.length === 0
+    ? "none"
+    : readout.judgeModels.join(", ");
+}
+
+// Case ids by outcome, listed the way trigger cases are. Judge reasons stay in
+// the fact's artifactRef: the report is often published.
+function preferenceCases(readout: PreferenceReadout | undefined): string {
+  if (readout === undefined) return "";
+  if (readout.status === "not_measured") return PREFERENCE_NOT_MEASURED;
+  if (readout.cases.length === 0) return "no differing cases";
+  return (
+    [
+      ["candidate", "prefers candidate"],
+      ["accepted", "accepted"],
+      ["no_preference", "no preference"],
+      ["inconsistent", "changed with order"],
+      ["unanswered", "unanswered"],
+    ] as const
+  )
+    .flatMap(([outcome, label]) => {
+      const ids = readout.cases
+        .filter((item) => item.outcome === outcome)
+        .map(({ caseId }) => caseId);
+      return ids.length === 0 ? [] : [`${label} ${ids.join(", ")}`];
+    })
+    .join("; ");
 }
 
 function modelRoutesSection(

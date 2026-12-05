@@ -17,6 +17,7 @@ import {
 } from "@rightmodeler/core";
 import {
   aggregate,
+  judgePreference,
   judgeExecution,
   pickJudges,
   type JudgeChat,
@@ -2966,7 +2967,7 @@ describe("shortlist", () => {
     ]);
   });
 
-  it("tries named models whatever their release date and the top cut, where they cost less", () => {
+  it("tries named models whatever their price, release date and the top cut", () => {
     const result = shortlist(
       [step({ currentModel: "vendor/current" })],
       [
@@ -2984,17 +2985,15 @@ describe("shortlist", () => {
     );
 
     expect(result[0]).toMatchObject({
-      candidates: [{ id: "vendor/old" }, { id: "vendor/recent" }],
+      candidates: [
+        { id: "vendor/old" },
+        { id: "vendor/recent" },
+        { id: "vendor/pricier" },
+      ],
       droppedByTop: 0,
       droppedByReleaseWindow: 0,
-      namedCandidatesLeftOut: [
-        {
-          modelId: "vendor/pricier",
-          reason:
-            "it is not cheaper than the current model vendor/current (6 vs 5 USD per million tokens)",
-        },
-      ],
     });
+    expect(result[0]?.namedCandidatesLeftOut).toBeUndefined();
   });
 
   it("explains each named model it leaves out by the first check it fails", () => {
@@ -3071,7 +3070,11 @@ describe("shortlist", () => {
       },
     );
 
-    expect(result[0]?.candidates.map(({ id }) => id)).toEqual(["vendor/kept"]);
+    expect(result[0]?.candidates.map(({ id }) => id)).toEqual([
+      "vendor/kept",
+      "vendor/same-price",
+      "vendor/pricier",
+    ]);
     expect(result[0]?.namedCandidatesLeftOut).toEqual([
       { modelId: "vendor/current", reason: "it is the current model" },
       { modelId: "vendor/base-fast", reason: serviceTier },
@@ -3101,16 +3104,6 @@ describe("shortlist", () => {
       {
         modelId: "vendor/unpriced",
         reason: "the catalog gives it no per-token price",
-      },
-      {
-        modelId: "vendor/pricier",
-        reason:
-          "it is not cheaper than the current model vendor/current (3 vs 1.5 USD per million tokens)",
-      },
-      {
-        modelId: "vendor/same-price",
-        reason:
-          "it is not cheaper than the current model vendor/current (1.5 vs 1.5 USD per million tokens)",
       },
       {
         modelId: "vendor/free",
@@ -3165,6 +3158,246 @@ describe("shortlist", () => {
         },
       },
     ]);
+  });
+
+  it("tries no named model while the current model has no price", () => {
+    const result = shortlist(
+      [step({ currentModel: "vendor/unpriced-current" })],
+      [
+        { ...entry("vendor/unpriced-current", 5), pricing: null },
+        entry("vendor/cheap", 1),
+        entry("vendor/pricier", 6),
+      ],
+      { named: ["vendor/cheap", "vendor/pricier"] },
+    );
+
+    expect(result[0]).toMatchObject({
+      candidates: [],
+      abstention: { kind: "no-priced-candidates" },
+    });
+  });
+
+  it("still asks for --include-free before it tries a named zero-priced model", () => {
+    const catalogWithFree = [
+      entry("vendor/current", 5),
+      entry("vendor/free", 0),
+      entry("vendor/pricier", 6),
+    ];
+    const named = ["vendor/free", "vendor/pricier"];
+
+    expect(
+      shortlist([step({ currentModel: "vendor/current" })], catalogWithFree, {
+        named,
+      })[0],
+    ).toMatchObject({
+      candidates: [{ id: "vendor/pricier" }],
+      droppedFreeModels: 1,
+      namedCandidatesLeftOut: [
+        {
+          modelId: "vendor/free",
+          reason: "it is zero-priced; pass --include-free to try it",
+        },
+      ],
+    });
+    expect(
+      shortlist([step({ currentModel: "vendor/current" })], catalogWithFree, {
+        named,
+        includeFreeModels: true,
+      })[0]?.candidates.map(({ id }) => id),
+    ).toEqual(["vendor/free", "vendor/pricier"]);
+  });
+
+  it("tries a named model that costs more and was released before the recorded model", () => {
+    const result = shortlist(
+      [step({ currentModel: "vendor/current" })],
+      [
+        entry("vendor/current", 5, since),
+        entry("vendor/pricier-older", 6, since - 100 * day),
+        entry("vendor/same-older", 5, since - day),
+      ],
+      {
+        named: ["vendor/pricier-older", "vendor/same-older"],
+        releasedWithin: { since },
+      },
+    );
+
+    expect(result[0]).toMatchObject({
+      candidates: [{ id: "vendor/same-older" }, { id: "vendor/pricier-older" }],
+      droppedByReleaseWindow: 0,
+    });
+    expect(result[0]?.namedCandidatesLeftOut).toBeUndefined();
+  });
+
+  it("ignores includeNewer for named models", () => {
+    const catalogWithNewer = [
+      entry("vendor/current", 5, since),
+      entry("vendor/cheap", 1, since - day),
+      entry("vendor/newer", 6, since + day),
+    ];
+
+    expect(
+      shortlist([step({ currentModel: "vendor/current" })], catalogWithNewer, {
+        named: ["vendor/cheap"],
+        includeNewer: true,
+      })[0]?.candidates.map(({ id }) => id),
+    ).toEqual(["vendor/cheap"]);
+  });
+
+  describe("with includeNewer", () => {
+    const newerCatalog = [
+      entry("vendor/current", 5, since + 10 * day),
+      entry("vendor/cheap-old", 1, since + day),
+      entry("vendor/cheap-new", 2, since + 20 * day),
+      entry("vendor/cheap-older", 3, since),
+      entry("vendor/same-new", 5, since + 11 * day),
+      entry("vendor/same-old", 5, since + 9 * day),
+      entry("vendor/pricier-new", 6, since + 12 * day),
+      entry("vendor/pricier-newest", 7, since + 30 * day),
+      entry("vendor/pricier-old", 8, since + 2 * day),
+      entry("vendor/pricier-undated", 6, null),
+    ];
+
+    it("adds a newer list after the unchanged cheaper list, each ranked and cut on its own", () => {
+      const without = shortlist(
+        [step({ currentModel: "vendor/current" })],
+        newerCatalog,
+        { top: 2, releasedWithin: { since } },
+      );
+      const result = shortlist(
+        [step({ currentModel: "vendor/current" })],
+        newerCatalog,
+        { top: 2, releasedWithin: { since }, includeNewer: true },
+      );
+
+      expect(without[0]?.candidates.map(({ id }) => id)).toEqual([
+        "vendor/cheap-old",
+        "vendor/cheap-new",
+      ]);
+      expect(result[0]?.candidates.map(({ id }) => id)).toEqual([
+        "vendor/cheap-old",
+        "vendor/cheap-new",
+        "vendor/same-new",
+        "vendor/pricier-new",
+      ]);
+      expect(result[0]).toMatchObject({
+        droppedByTop: 2,
+        droppedByReleaseWindow: 0,
+      });
+      expect(without[0]?.droppedByTop).toBe(1);
+    });
+
+    it("ranks the newer list with no window and keeps the cheaper list ranked by price", () => {
+      const result = shortlist(
+        [step({ currentModel: "vendor/current" })],
+        newerCatalog,
+        { includeNewer: true },
+      );
+
+      expect(result[0]?.candidates.map(({ id }) => id)).toEqual([
+        "vendor/cheap-old",
+        "vendor/cheap-new",
+        "vendor/cheap-older",
+        "vendor/same-new",
+        "vendor/pricier-new",
+        "vendor/pricier-newest",
+      ]);
+    });
+
+    it("applies the release window to the newer list and counts what it leaves out", () => {
+      const result = shortlist(
+        [step({ currentModel: "vendor/current" })],
+        newerCatalog,
+        {
+          includeNewer: true,
+          releasedWithin: { since: since + 5 * day, before: since + 25 * day },
+        },
+      );
+
+      expect(result[0]).toMatchObject({
+        candidates: [
+          { id: "vendor/cheap-new" },
+          { id: "vendor/same-new" },
+          { id: "vendor/pricier-new" },
+        ],
+        droppedByTop: 0,
+        droppedByReleaseWindow: 3,
+      });
+    });
+
+    it("adds nothing when the recorded model has no release date", () => {
+      const undatedCurrent = newerCatalog.map((model) =>
+        model.id === "vendor/current" ? { ...model, releasedAt: null } : model,
+      );
+
+      expect(
+        shortlist([step({ currentModel: "vendor/current" })], undatedCurrent, {
+          includeNewer: true,
+        }),
+      ).toEqual(
+        shortlist([step({ currentModel: "vendor/current" })], undatedCurrent),
+      );
+    });
+
+    it("applies allow and deny to the newer list", () => {
+      const result = shortlist(
+        [step({ currentModel: "vendor/current" })],
+        newerCatalog,
+        {
+          includeNewer: true,
+          allow: ["vendor/cheap-old", "vendor/same-new", "vendor/pricier-new"],
+          deny: ["vendor/same-new"],
+        },
+      );
+
+      expect(result[0]?.candidates.map(({ id }) => id)).toEqual([
+        "vendor/cheap-old",
+        "vendor/pricier-new",
+      ]);
+    });
+
+    it("never puts a zero-priced model on the newer list, even at a zero recorded price", () => {
+      const free = [
+        entry("vendor/current", 0, since),
+        entry("vendor/free-new", 0, since + day),
+        entry("vendor/paid-new", 1, since + day),
+      ];
+
+      for (const includeFreeModels of [false, true]) {
+        expect(
+          shortlist([step({ currentModel: "vendor/current" })], free, {
+            includeNewer: true,
+            includeFreeModels,
+          })[0]?.candidates.map(({ id }) => id),
+        ).toEqual(["vendor/paid-new"]);
+      }
+    });
+
+    it("does not abstain over unpriced models when the newer list has a model", () => {
+      const withUnpriced = [
+        entry("vendor/current", 1, since),
+        { ...entry("vendor/unpriced", 1, since + day), pricing: null },
+        entry("vendor/pricier-new", 2, since + day),
+      ];
+
+      expect(
+        shortlist([step({ currentModel: "vendor/current" })], withUnpriced)[0],
+      ).toMatchObject({
+        candidates: [],
+        abstention: { kind: "no-priced-candidates" },
+      });
+      expect(
+        shortlist([step({ currentModel: "vendor/current" })], withUnpriced, {
+          includeNewer: true,
+        })[0],
+      ).toEqual({
+        stepId: "step-1",
+        candidates: [withUnpriced[2]],
+        droppedByTop: 0,
+        droppedFreeModels: 0,
+        droppedByOutputCeiling: 0,
+        droppedByReleaseWindow: 0,
+      });
+    });
   });
 
   it("counts the distinct release dates of the priced models it can rank", () => {
@@ -3386,6 +3619,24 @@ describe("Mode A replay", () => {
       detail: "fixture plan limit",
     });
   }
+
+  it("answers a preference request for the response that starts with its own reply, in both orders and both output modes", async () => {
+    for (const { judgeModel, supportsStructuredOutput } of [
+      { judgeModel: "zeta/judge-1", supportsStructuredOutput: true },
+      { judgeModel: "yotta/judge-2", supportsStructuredOutput: false },
+    ]) {
+      const preference = await judgePreference({
+        chat: providerJudge,
+        judgeModel,
+        supportsStructuredOutput,
+        request: "user: Say hello.",
+        accepted: "Hello there.",
+        candidate: "Deterministic reply 0123456789abcdef",
+      });
+      expect(preference.outcome).toBe("candidate");
+      expect(preference.orders.map(({ choice }) => choice)).toEqual(["2", "1"]);
+    }
+  });
 
   it("records two attempts but one terminal execution after a one-time 429", async () => {
     const result = await run([

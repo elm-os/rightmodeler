@@ -27,6 +27,7 @@ export interface ShortlistOptions {
   includeFreeModels?: boolean;
   releasedWithin?: { readonly since: number; readonly before?: number };
   named?: readonly string[];
+  includeNewer?: boolean;
 }
 
 export interface ShortlistAbstention {
@@ -166,14 +167,34 @@ export function shortlist(
     const unpricedCandidates = withinCeiling.filter(
       (candidate) => blendedPrice(candidate) === null,
     ).length;
+    // A named model is tried at any price; the automatic list takes cheaper ones.
     const qualifiedBeforeFreePolicy = withinCeiling.filter((candidate) => {
       const candidatePrice = blendedPrice(candidate);
       return (
         candidatePrice !== null &&
         currentPrice !== null &&
-        candidatePrice < currentPrice
+        (named !== undefined || candidatePrice < currentPrice)
       );
     });
+    const currentReleasedAt = current.releasedAt;
+    // The newer list never holds a zero-priced model: free ones stay behind
+    // --include-free on the cheaper list.
+    const newer =
+      named === undefined &&
+      options.includeNewer === true &&
+      currentPrice !== null &&
+      typeof currentReleasedAt === "number"
+        ? withinCeiling.filter((candidate) => {
+            const candidatePrice = blendedPrice(candidate);
+            return (
+              candidatePrice !== null &&
+              candidatePrice > 0 &&
+              candidatePrice >= currentPrice &&
+              typeof candidate.releasedAt === "number" &&
+              candidate.releasedAt > currentReleasedAt
+            );
+          })
+        : [];
     const droppedFreeModels = options.includeFreeModels
       ? 0
       : qualifiedBeforeFreePolicy.filter(
@@ -182,8 +203,11 @@ export function shortlist(
     const qualified = qualifiedBeforeFreePolicy.filter(
       (candidate) => options.includeFreeModels || blendedPrice(candidate) !== 0,
     );
+    // An unpriced model might be the cheaper one, but that cannot hide a
+    // newer model the step can still try.
     if (
       qualified.length === 0 &&
+      newer.length === 0 &&
       (currentPrice === null || (named === undefined && unpricedCandidates > 0))
     ) {
       return {
@@ -203,15 +227,17 @@ export function shortlist(
         },
       };
     }
-    const inWindow =
+    const insideWindow = (models: ModelCatalogEntry[]): ModelCatalogEntry[] =>
       window === undefined
-        ? qualified
-        : qualified.filter(
+        ? models
+        : models.filter(
             ({ releasedAt }) =>
               typeof releasedAt === "number" &&
               releasedAt >= window.since &&
               (window.before === undefined || releasedAt < window.before),
           );
+    const inWindow = insideWindow(qualified);
+    const newerInWindow = insideWindow(newer);
     const ranked =
       window === undefined
         ? inWindow.sort(
@@ -220,9 +246,10 @@ export function shortlist(
               compareText(left.id, right.id),
           )
         : cheaperAndNewerFirst(inWindow);
-    const candidates = ranked.slice(0, top);
-    const perMillion = (price: number): number =>
-      Number((price * 1e6).toPrecision(4));
+    const candidates = [
+      ...ranked.slice(0, top),
+      ...cheaperAndNewerFirst(newerInWindow).slice(0, top),
+    ];
     const leftOutReason = (model: ModelCatalogEntry): string => {
       const price = blendedPrice(model);
       if (model.id === current.id) return "it is the current model";
@@ -246,9 +273,6 @@ export function shortlist(
         return `its output limit is below the ${step.recordedMaxOutputTokens} tokens this call site needs`;
       }
       if (price === null) return "the catalog gives it no per-token price";
-      if (price >= currentPrice!) {
-        return `it is not cheaper than the current model ${current.id} (${perMillion(price)} vs ${perMillion(currentPrice!)} USD per million tokens)`;
-      }
       return "it is zero-priced; pass --include-free to try it";
     };
     const namedCandidatesLeftOut = [...(named ?? [])]
@@ -260,10 +284,15 @@ export function shortlist(
     return {
       stepId: step.stepId,
       candidates,
-      droppedByTop: Math.max(0, inWindow.length - top),
+      droppedByTop:
+        Math.max(0, inWindow.length - top) +
+        Math.max(0, newerInWindow.length - top),
       droppedFreeModels,
       droppedByOutputCeiling,
-      droppedByReleaseWindow: qualified.length - inWindow.length,
+      droppedByReleaseWindow:
+        qualified.length -
+        inWindow.length +
+        (newer.length - newerInWindow.length),
       ...(resolvedCurrentModelId === undefined
         ? {}
         : { resolvedCurrentModelId }),

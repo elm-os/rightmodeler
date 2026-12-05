@@ -56,6 +56,7 @@ interface StubProviderModule {
     includeFreeModel?: boolean;
     omitCatalogModels?: string[];
     contextLengths?: Record<string, number>;
+    releasedDaysAgo?: Record<string, number>;
   }): Promise<StubProvider>;
 }
 
@@ -384,9 +385,13 @@ describe("candidate selection", { timeout: 120_000 }, () => {
       exitCode: 2,
       code: "release_dates_unavailable",
       message:
-        "The provider catalog gives its priced models fewer than two distinct release dates, so --released-since and --released-until cannot be applied.",
+        "The provider catalog gives its priced models fewer than two distinct release dates, so --released-since, --released-until and --include-newer cannot be applied.",
       remedy:
-        "Pass --catalog-reference <url> with a model list that publishes release dates (for example https://ai-gateway.vercel.sh/v1/models), name the models to try with --candidate <id>, or remove --released-since and --released-until.",
+        "Pass --catalog-reference <url> with a model list that publishes release dates (for example https://ai-gateway.vercel.sh/v1/models), name the models to try with --candidate <id>, or remove those options.",
+    });
+    await expect(estimate({ includeNewer: true })).rejects.toMatchObject({
+      exitCode: 2,
+      code: "release_dates_unavailable",
     });
   });
 
@@ -434,6 +439,35 @@ describe("candidate selection", { timeout: 120_000 }, () => {
         code: "shortlist_no_recent_candidates",
         message:
           "Family summarize: no model cheaper than the current model was released between 2026-03-01 and 2026-09-30 (2 cheaper models left out); pass an earlier --released-since, or name models with --candidate.",
+      },
+    ]);
+    expect(stub.getRequests().length).toBe(chats);
+  });
+
+  it("names the newer models in the no-recent messages when --include-newer is passed", async () => {
+    const { estimate, warnings } = await project({
+      released: {
+        "acme/lite-1": "2026-01-01",
+        "acme/small-1": "2026-02-01",
+        "acme/large-1": "2025-12-01",
+        "acme/max-1": "2026-03-01",
+        "zeta/judge-1": "2026-04-01",
+        "yotta/judge-2": "2026-05-01",
+      },
+    });
+    const chats = stub.getRequests().length;
+
+    await expect(estimate({ includeNewer: true })).rejects.toMatchObject({
+      exitCode: 2,
+      code: "no_recent_candidates",
+      message:
+        "No model cheaper than a recorded model, or released after it, was released on or after 2026-07-17, so there is nothing to replay.",
+    });
+    expect(warnings).toEqual([
+      {
+        code: "shortlist_no_recent_candidates",
+        message:
+          "Family summarize: no model cheaper than the current model, or released after it, was released on or after 2026-07-17 (5 models left out); pass an earlier --released-since, or name models with --candidate.",
       },
     ]);
     expect(stub.getRequests().length).toBe(chats);
@@ -576,17 +610,26 @@ describe("candidate selection", { timeout: 120_000 }, () => {
 
   it("stops when no named model can be tried, giving each model's reason", async () => {
     const { estimate, warnings } = await project();
-    const notCheaper =
-      "it is not cheaper than the current model acme/large-1 (3 vs 1.5 USD per million tokens)";
+    const policyDirectory = await mkdtemp(
+      join(tmpdir(), "rightmodeler-candidates-policy-"),
+    );
+    temporaryDirectories.push(policyDirectory);
+    const policyFilePath = join(policyDirectory, "policy.json");
+    await writeFile(
+      policyFilePath,
+      JSON.stringify({ denyModels: ["acme/max-1"] }),
+    );
+    const notAllowed =
+      "the release policy or the route's model list does not allow it";
 
     await expect(
-      estimate({ namedCandidates: ["acme/max-1", "large-1"] }),
+      estimate({ namedCandidates: ["acme/max-1", "large-1"], policyFilePath }),
     ).rejects.toMatchObject({
       exitCode: 2,
       code: "named_candidates_ineligible",
-      message: `None of the models named with --candidate can be tried at any call site: acme/large-1: it is the current model; acme/max-1: ${notCheaper}.`,
+      message: `None of the models named with --candidate can be tried at any call site: acme/large-1: it is the current model; acme/max-1: ${notAllowed}.`,
       remedy:
-        "Name models that cost less than the recorded models and support what each call site needs, or remove --candidate to use the automatic shortlist.",
+        "Name models that support what each call site needs, or remove --candidate to use the automatic shortlist.",
     });
     expect(warnings).toEqual([
       {
@@ -596,8 +639,136 @@ describe("candidate selection", { timeout: 120_000 }, () => {
       },
       {
         code: "shortlist_candidate_left_out",
-        message: `Family summarize: --candidate acme/max-1 was left out: ${notCheaper}.`,
+        message: `Family summarize: --candidate acme/max-1 was left out: ${notAllowed}.`,
       },
+    ]);
+  });
+
+  it("tries a named model that costs more than the recorded model", async () => {
+    const { estimate, warnings } = await project();
+
+    const estimated = await estimate({
+      namedCandidates: ["acme/max-1", "large-1"],
+    });
+
+    expect(estimated.shortlist.map(({ candidateIds }) => candidateIds)).toEqual(
+      [["acme/max-1"], ["acme/max-1"]],
+    );
+    expect(warnings).toEqual([
+      {
+        code: "shortlist_candidate_left_out",
+        message:
+          "Family summarize: --candidate acme/large-1 was left out: it is the current model.",
+      },
+      {
+        code: "report_only_candidate",
+        message:
+          "Family summarize: acme/max-1 costs more than the recorded model acme/large-1 (3 vs 1.5 USD per million tokens); it is replayed, judged and reported, and rightmodeler will not open a pull request for it.",
+      },
+    ]);
+  });
+
+  it("with --include-newer, adds newer models at any price after the cheaper ones and says which cost more", async () => {
+    const { estimate, shortlist, warnings } = await project();
+    const reportOnly = (candidate: string, price: number) => ({
+      code: "report_only_candidate",
+      message: `Family summarize: ${candidate} costs more than the recorded model acme/large-1 (${price} vs 1.5 USD per million tokens); it is replayed, judged and reported, and rightmodeler will not open a pull request for it.`,
+    });
+
+    expect(await shortlist()).not.toHaveProperty("includeNewer");
+    expect(await shortlist({ includeNewer: true })).toMatchObject({
+      includeNewer: true,
+    });
+    warnings.splice(0);
+    const estimated = await estimate({ includeNewer: true });
+
+    expect(estimated.shortlist.map(({ candidateIds }) => candidateIds)).toEqual(
+      [
+        [
+          "acme/lite-1",
+          "acme/small-1",
+          "yotta/judge-2",
+          "acme/max-1",
+          "zeta/judge-1",
+        ],
+        [
+          "acme/lite-1",
+          "acme/small-1",
+          "yotta/judge-2",
+          "acme/max-1",
+          "zeta/judge-1",
+        ],
+      ],
+    );
+    expect(warnings).toEqual([
+      reportOnly("acme/max-1", 3),
+      reportOnly("yotta/judge-2", 3),
+      reportOnly("zeta/judge-1", 6),
+    ]);
+  });
+
+  it("warns that --include-newer adds nothing where the recorded model has no release date", async () => {
+    const undatedStub = await stubModule.startStubProvider({
+      port: 0,
+      releasedDaysAgo: { "acme/large-1": Number.NaN },
+    });
+    try {
+      const { estimate, warnings } = await project({
+        port: undatedStub.port,
+        released: { "acme/large-1": "no date" },
+      });
+
+      const estimated = await estimate({ includeNewer: true });
+
+      expect(
+        estimated.shortlist.map(({ candidateIds }) => candidateIds),
+      ).toEqual([
+        ["acme/lite-1", "acme/small-1"],
+        ["acme/lite-1", "acme/small-1"],
+      ]);
+      expect(warnings).toEqual([
+        {
+          code: "newer_release_date_unknown",
+          message:
+            "Family summarize: the catalog gives the recorded model acme/large-1 no release date, so --include-newer adds no models here; name models with --candidate.",
+        },
+      ]);
+    } finally {
+      await undatedStub.close();
+    }
+  });
+
+  it("lists the newer-models cap and the screening rows in the report of an --include-newer run", async () => {
+    const { base } = await project();
+    const policyDirectory = await mkdtemp(
+      join(tmpdir(), "rightmodeler-candidates-policy-"),
+    );
+    temporaryDirectories.push(policyDirectory);
+    const policyFilePath = join(policyDirectory, "policy.json");
+    await writeFile(policyFilePath, JSON.stringify({ shortlistTop: 1 }));
+
+    await runPipeline({
+      ...base,
+      includeNewer: true,
+      policyFilePath,
+      through: "report",
+    });
+    const { report } = await readReport({ repo: base.repo, store: base.store });
+
+    expect(report.caps).toContainEqual({
+      name: "newer models at any price",
+      value: "included",
+    });
+    expect(
+      report.families
+        .find(({ familyId }) => familyId === "summarize")
+        ?.screening?.map(({ candidateId, costsMore }) => ({
+          candidateId,
+          costsMore,
+        })),
+    ).toEqual([
+      { candidateId: "acme/lite-1", costsMore: false },
+      { candidateId: "yotta/judge-2", costsMore: true },
     ]);
   });
 

@@ -104,12 +104,13 @@ re-judgements, and spend. Two position-swapped judge calls plus a later re-judge
 
 The ledger stores immutable typed facts linked by identifiers.
 
-| Fact             | Grain                                 | Key fields                                                                                                                                                    |
-| ---------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Execution`      | one logical candidate run of one case | `executionId`, `evidenceQuestionId`, `caseId`, `stepId`, `candidateId`, `trajectoryId`, `corpusSplit`, `selectionStage`, `terminalOutcome`, `finalOutput`     |
-| `RequestAttempt` | one physical HTTP request             | `attemptId`, `logicalCallId`, `executionId`, `streamOutcome`, `usage`, `costUsd`, `costIsEstimate`                                                            |
-| `Assessment`     | one evaluator judgement               | `assessmentId`, `executionId`, `evaluatorId`, `metricName`, `score`, `passed`, `rubricVersion`, `evaluatorIdentity` (external evaluators only), `artifactRef` |
-| `SpendEvent`     | any paid action by any actor          | `actor`, `phase`, `costUsd`, `provider`, `reconcilableTo`                                                                                                     |
+| Fact                 | Grain                                 | Key fields                                                                                                                                                    |
+| -------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Execution`          | one logical candidate run of one case | `executionId`, `evidenceQuestionId`, `caseId`, `stepId`, `candidateId`, `trajectoryId`, `corpusSplit`, `selectionStage`, `terminalOutcome`, `finalOutput`     |
+| `RequestAttempt`     | one physical HTTP request             | `attemptId`, `logicalCallId`, `executionId`, `streamOutcome`, `usage`, `costUsd`, `costIsEstimate`                                                            |
+| `Assessment`         | one evaluator judgement               | `assessmentId`, `executionId`, `evaluatorId`, `metricName`, `score`, `passed`, `rubricVersion`, `evaluatorIdentity` (external evaluators only), `artifactRef` |
+| `SpendEvent`         | any paid action by any actor          | `actor`, `phase`, `costUsd`, `provider`, `reconcilableTo`                                                                                                     |
+| `PreferenceJudgment` | one judge preference, both orders     | `preferenceId`, `executionId`, `judgeModel`, `judgeProvider`, `rubricVersion`, `outcome`, `artifactRef`                                                       |
 
 An `Execution` materializes into exactly one outcome. Every attempt is charged. Exactly one is
 scored.
@@ -346,6 +347,19 @@ candidates come from the configured catalog at run time, by default those releas
 days before the shortlist is planned; the operator can widen the window with `--released-since`
 or name catalog models with `--candidate`.
 
+### Candidate selection
+
+The shortlist is built per call site from the live catalog. By default it holds only models whose
+blended list price (input weighted three to one over output) is below the recorded model's, inside
+the release window, cut to `shortlistTop`. `--include-newer` appends a second list, cut on its
+own: models priced above zero, at or above the recorded price and released strictly after the
+recorded model, inside the same window. The cheaper list is unchanged by the option, and an
+exhaustive test pins that the automatic list without it never holds a model at or above the
+recorded price. `--candidate` skips the price filter, the window and the cut, and keeps every
+capability, has-a-price and free-model check. A candidate whose list price is above the recorded
+model's at any call site with a known recorded price is report only: it is replayed, judged and
+reported, and section 18's guard keeps it out of every pull request.
+
 ### Sandboxes never score
 
 Sandboxes return raw execution envelopes. The host scores them. Every returned fact is
@@ -410,6 +424,14 @@ single-shot number.
 per-case quality floor is validated into the range where an order-consistent outcome is
 genuinely Bernoulli. One Wilson implementation with an explicit correction parameter.
 
+**The judge preference sits outside the gates.** For a candidate that costs more, a separate
+pass asks the judge, in both answer orders and under neutral labels, which answer it prefers on
+each case its gate judgement did not find equivalent. It writes its own `PreferenceJudgment`
+fact, never an `Assessment`, so no verdict, gate, selection or display reads it; an exhaustive
+test checks that family outcomes are identical with and without those facts. The readout is
+counts over the differing cases with a Wilson interval on the decisive ones, reported as the
+judge's opinion. A failed call writes nothing and is asked again the next time replay runs.
+
 **ROI is reweighted or it is not published.** Per-stratum sampling weights are persisted at
 corpus time and reweighted to observed traffic before annualizing. Savings are an interval
 carrying `costIsEstimate`, stamped `corpus_only`. Cost comes from the `SpendEvent` ledger.
@@ -450,7 +472,10 @@ the same way: each call reserves the judge's worst case (catalog pricing, the ou
 judge request asks for, and an input estimate) before it is sent and books its actual cost when
 it returns, so no judge call can carry the ledger past the authorized total. A judge call the
 cap cannot cover is never sent: in replay the run stops with the next required cap, and in
-confirmation the case is recorded as `judge_evidence_incomplete`.
+confirmation the case is recorded as `judge_evidence_incomplete`. Judge preference calls reserve
+the same way, book spend events with `purpose: "preference"`, and run after every gate cell, so
+they never compete with gate work; a cap they cannot cover stops the run with the next required
+cap, as gate judging does. The estimate prices them as if every answer differed.
 
 Caps are opt-in bounds, not defaults.
 
@@ -758,9 +783,19 @@ paid model call outside ordinary usage accounting.
 ## 18. Autonomy
 
 No human is in the loop before the pull request exists. `open_swap_pr` is guarded only by
-machine checks: the verdict is `recommend`, every release gate is green, the evidence revision
-equals HEAD, and pre-apply digests match the files on disk. Stale evidence re-proves rather than
-writing. There is no force flag.
+machine checks: the verdict is `recommend`, every release gate is green, the candidate does not
+cost more than the recorded model, the evidence revision equals HEAD, and pre-apply digests match
+the files on disk. Stale evidence re-proves rather than writing. There is no force flag.
+
+The price check sits in `applySwaps`, the choke point the CLI `apply` and the agent's
+`open_swap_pr` share. `prepareApply` fills each verdict with list prices read from the stored
+replay output, never from a stored report-only flag, and `applicableVerdicts` splits the
+recommended families into those that can be applied, those whose candidate costs more than the
+recorded model at a call site with a known price, and those with no price to compare. Any family
+with no price to compare refuses with `candidate_price_unknown`; when only report-only families
+remain, `apply` refuses with `candidate_costs_more`; otherwise the others proceed and the result
+names the report-only ones. An exhaustive test and a swarm test check that no candidate above a
+known recorded price is ever selected.
 
 Then it opens the branch and draft pull request, puts the evidence in the body, and **requests
 review from the owners** resolved by `enrich`, appending a remediation lifecycle event.

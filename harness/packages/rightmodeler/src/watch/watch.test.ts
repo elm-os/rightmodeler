@@ -205,6 +205,11 @@ function applyVerdict(revision: string): ApplyVerdict {
       costDeltaPct: -60,
       winnerLatencyP50Ms: 820,
     },
+    listPrices: {
+      candidateId: "acme/small-1",
+      candidate: 0.000_000_5,
+      callSites: [{ stepId: stepRecord.stepId, recorded: 0.000_001 }],
+    },
   };
 }
 

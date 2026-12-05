@@ -7,6 +7,7 @@ import {
   type Execution,
   type JsonValue,
   type LifecycleEvent,
+  type PreferenceJudgment,
   type RequestAttempt,
   type SpendEvent,
 } from "./facts.js";
@@ -20,6 +21,7 @@ export interface Ledger {
   readonly executions: readonly Execution[];
   readonly requestAttempts: readonly RequestAttempt[];
   readonly assessments: readonly Assessment[];
+  readonly preferences: readonly PreferenceJudgment[];
   readonly spendEvents: readonly SpendEvent[];
   readonly cascadeFindings: readonly CascadeFinding[];
   readonly lifecycleEvents: readonly LifecycleEvent[];
@@ -62,6 +64,7 @@ export async function readLedger(
   const executions: Execution[] = [];
   const requestAttempts: RequestAttempt[] = [];
   const assessments: Assessment[] = [];
+  const preferences: PreferenceJudgment[] = [];
   const spendEvents: SpendEvent[] = [];
   const cascadeFindings: CascadeFinding[] = [];
   const lifecycleEvents: LifecycleEvent[] = [];
@@ -71,6 +74,7 @@ export async function readLedger(
     else if ("cascadeId" in fact) cascadeFindings.push(fact);
     else if ("eventId" in fact) lifecycleEvents.push(fact);
     else if ("actor" in fact) spendEvents.push(fact);
+    else if ("preferenceId" in fact) preferences.push(fact);
     else executions.push(fact);
   }
   lifecycleEvents.sort(
@@ -84,6 +88,7 @@ export async function readLedger(
     executions,
     requestAttempts,
     assessments,
+    preferences,
     spendEvents,
     cascadeFindings,
     lifecycleEvents,

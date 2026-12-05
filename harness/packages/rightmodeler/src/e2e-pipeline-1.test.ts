@@ -909,6 +909,15 @@ describe("built CLI pipeline", () => {
       expect(await caps()).toEqual(
         [...stepRows, `- released since: ${since}`].sort(),
       );
+      // A default run names no candidate and replays none that costs more.
+      const defaultReport = await storeText(
+        new FsStore(join(repo, ".rightmodeler")),
+        reportKey("project", "report.md"),
+      );
+      expect(defaultReport).not.toContain("## Candidate screening");
+      expect(defaultReport).not.toContain(
+        "## Candidates that cost more than the recorded model",
+      );
       const replayed = new Set(stub.getRequests().map(({ model }) => model));
       expect(replayed).toContain("acme/small-1");
       expect(replayed).not.toContain("acme/lite-1");
@@ -932,7 +941,7 @@ describe("built CLI pipeline", () => {
     }
   });
 
-  it("replays the models named with --candidate whatever their release date, and names each one it leaves out", async () => {
+  it("replays the models named with --candidate whatever their price and release date, and names each one it leaves out", async () => {
     const { repo } = await fixtureCopy("named-candidates");
     const stub = await startStub({ releasedDaysAgo: { "acme/lite-1": 200 } });
     const renamed = await startRenamedCatalogStub({
@@ -952,8 +961,6 @@ describe("built CLI pipeline", () => {
       repo,
     ];
     const env = { env: { [apiKeyEnv]: secret } };
-    const notCheaper =
-      "it is not cheaper than the current model acme/large-1 (3 vs 1.5 USD per million tokens)";
     const unknownRemedy =
       "Pass each --candidate as the provider's /models list spells it (vendor/model), then rerun.";
     try {
@@ -965,26 +972,28 @@ describe("built CLI pipeline", () => {
           "lite-1",
           "--candidate",
           "acme/max-1",
+          "--candidate",
+          "large-1",
         ],
         env,
       );
       expect(named.code, named.stderr).toBe(0);
       expect(JSON.parse(named.stdout)).toMatchObject({
         releaseWindow: null,
-        namedCandidates: ["acme/max-1", "lite-1"],
+        namedCandidates: ["acme/max-1", "large-1", "lite-1"],
         shortlist: [
           {
-            candidateIds: ["acme/lite-1"],
+            candidateIds: ["acme/lite-1", "acme/max-1"],
             droppedByReleaseWindow: 0,
             namedCandidatesLeftOut: [
-              { modelId: "acme/max-1", reason: notCheaper },
+              { modelId: "acme/large-1", reason: "it is the current model" },
             ],
           },
           {
-            candidateIds: ["acme/lite-1"],
+            candidateIds: ["acme/lite-1", "acme/max-1"],
             droppedByReleaseWindow: 0,
             namedCandidatesLeftOut: [
-              { modelId: "acme/max-1", reason: notCheaper },
+              { modelId: "acme/large-1", reason: "it is the current model" },
             ],
           },
         ],
@@ -998,20 +1007,28 @@ describe("built CLI pipeline", () => {
         {
           event: "warning",
           code: "shortlist_candidate_left_out",
-          message: `Family summarize: --candidate acme/max-1 was left out: ${notCheaper}.`,
+          message:
+            "Family summarize: --candidate acme/large-1 was left out: it is the current model.",
+        },
+        {
+          event: "warning",
+          code: "report_only_candidate",
+          message:
+            "Family summarize: acme/max-1 costs more than the recorded model acme/large-1 (3 vs 1.5 USD per million tokens); it is replayed, judged and reported, and rightmodeler will not open a pull request for it.",
         },
       ]);
 
       const ineligible = await runCli(
-        ["estimate", ...options(stub.port), "--candidate", "acme/max-1"],
+        ["estimate", ...options(stub.port), "--candidate", "large-1"],
         env,
       );
       expect(ineligible.code, ineligible.stderr).toBe(2);
       expect(lastStderrEvent(ineligible)).toEqual({
         code: "named_candidates_ineligible",
-        message: `None of the models named with --candidate can be tried at any call site: acme/max-1: ${notCheaper}.`,
+        message:
+          "None of the models named with --candidate can be tried at any call site: acme/large-1: it is the current model.",
         remedy:
-          "Name models that cost less than the recorded models and support what each call site needs, or remove --candidate to use the automatic shortlist.",
+          "Name models that support what each call site needs, or remove --candidate to use the automatic shortlist.",
       });
 
       const unknown = await runCli(
@@ -1049,6 +1066,13 @@ describe("built CLI pipeline", () => {
         reportKey("project", "report.md"),
       );
       expect(report).toContain("\n- named candidates: lite-1\n");
+      expect(report).toContain("\n## Candidate screening (shortlist half)\n");
+      expect(report).toMatch(
+        /^\| summarize \| acme\/lite-1 \| [\d.]+ \| \d+\/\d+ \([\d.]+%\) \| (?:pass|fail) \| .+ \| not asked: does not cost more \|$/mu,
+      );
+      expect(report).not.toContain(
+        "## Candidates that cost more than the recorded model",
+      );
       expect(report).not.toMatch(/^- (?:released|droppedByReleaseWindow) /mu);
       expect(stub.getRequests().map(({ model }) => model)).toContain(
         "acme/lite-1",
@@ -1150,10 +1174,16 @@ describe("built CLI pipeline", () => {
       expect(lastStderrEvent(ranged)).toEqual({
         code: "release_dates_unavailable",
         message:
-          "The provider catalog gives its priced models fewer than two distinct release dates, so --released-since and --released-until cannot be applied.",
+          "The provider catalog gives its priced models fewer than two distinct release dates, so --released-since, --released-until and --include-newer cannot be applied.",
         remedy:
-          "Pass --catalog-reference <url> with a model list that publishes release dates (for example https://ai-gateway.vercel.sh/v1/models), name the models to try with --candidate <id>, or remove --released-since and --released-until.",
+          "Pass --catalog-reference <url> with a model list that publishes release dates (for example https://ai-gateway.vercel.sh/v1/models), name the models to try with --candidate <id>, or remove those options.",
       });
+      const newer = await runCli(
+        ["estimate", ...options, "--include-newer"],
+        env,
+      );
+      expect(newer.code, newer.stderr).toBe(2);
+      expect(lastStderrEvent(newer)).toEqual(lastStderrEvent(ranged));
       expect(stub.getHitCount()).toBe(0);
     } finally {
       await stub.close();

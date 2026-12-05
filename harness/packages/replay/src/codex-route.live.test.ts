@@ -3,7 +3,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { blendedPrice, compareText } from "@rightmodeler/core";
-import { judgeExecution } from "@rightmodeler/kernel";
+import { judgeExecution, judgePreference } from "@rightmodeler/kernel";
 import { describe, expect, it } from "vitest";
 
 import { createCodexLoginProvider } from "./codex-route.js";
@@ -132,6 +132,27 @@ describe.skipIf(!liveRequested)("codex-login live", () => {
       expect(["equivalent", "minor_drift", "divergent"]).toContain(
         judged.verdict,
       );
+
+      // The preference prompt in both answer orders, as a replay sends it.
+      const preferred = await judgePreference({
+        chat: (request) =>
+          provider.chat({ model: request.model, messages: request.messages }),
+        judgeModel: cheapest.id,
+        supportsStructuredOutput: false,
+        request: "system: Answer with one word.\nuser: Which fruit is green?",
+        accepted: "Lime.",
+        candidate: "A lime is a green citrus fruit.",
+      });
+      expect([
+        "candidate",
+        "accepted",
+        "no_preference",
+        "inconsistent",
+      ]).toContain(preferred.outcome);
+      expect(preferred.orders).toHaveLength(2);
+      for (const { choice } of preferred.orders) {
+        expect(["1", "2", "no_preference"]).toContain(choice);
+      }
 
       const after = await sessionFiles();
       expect(after.filter(({ mtimeMs }) => mtimeMs > markedAt)).toEqual([]);
