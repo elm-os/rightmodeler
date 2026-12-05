@@ -100,7 +100,7 @@
     },
     {
       "q": "Does my trace data leave my machine?",
-      "a": "Step inputs go to candidate models, and recorded outputs go to the judge, through OpenRouter with your key, the same class of call your agent already makes to a model provider. An external evaluator, if you name one, receives what it scores. Nothing goes anywhere else: no rightmodeler server, no account with us, no telemetry."
+      "a": "Step inputs go to candidate models, and recorded outputs go to the judge, through OpenRouter with your key, the same class of call your agent already makes to a model provider. For a candidate that costs more than the current model, the recorded request also goes to the judge, which is asked which answer it prefers for the request. An external evaluator, if you name one, receives what it scores. Nothing goes anywhere else: no rightmodeler server, no account with us, no telemetry."
     },
     {
       "q": "If I approve a swap, do I have to serve it through OpenRouter?",

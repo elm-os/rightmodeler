@@ -137,7 +137,7 @@
     },
     {
       "q": "Does my code leave my machine?",
-      "a": "Replays send step inputs, which for a coding session include your prompts and code, to candidate models, and the recorded and candidate outputs to the judge: through the endpoint you configured, under your own key, the same shape of call Claude Code already makes, or through the claude and codex CLIs you are signed in to, where Anthropic and OpenAI handle them under your plan accounts' data settings. There is no rightmodeler server and no account; nothing else holds your traces."
+      "a": "Replays send step inputs, which for a coding session include your prompts and code, to candidate models, and the recorded and candidate outputs to the judge: through the endpoint you configured, under your own key, the same shape of call Claude Code already makes, or through the claude and codex CLIs you are signed in to, where Anthropic and OpenAI handle them under your plan accounts' data settings. For a candidate that costs more than the current model, the recorded request also goes to the judge, which is asked which answer it prefers for the request. There is no rightmodeler server and no account; nothing else holds your traces."
     },
     {
       "q": "Can it switch the model my sessions use?",

@@ -139,7 +139,7 @@
     },
     {
       "q": "Does my session data leave my machine?",
-      "a": "Only during replay, when step inputs go to candidate models and the recorded and candidate outputs go to the judge: through the endpoint you configured, under your own key, the same class of call Codex made to produce the log in the first place, or through the codex and claude CLIs you are signed in to, where OpenAI and Anthropic handle them under your plan accounts' data settings. There is no rightmodeler server and no account."
+      "a": "Only during replay, when step inputs go to candidate models and the recorded and candidate outputs go to the judge: through the endpoint you configured, under your own key, the same class of call Codex made to produce the log in the first place, or through the codex and claude CLIs you are signed in to, where OpenAI and Anthropic handle them under your plan accounts' data settings. For a candidate that costs more than the current model, the recorded request also goes to the judge, which is asked which answer it prefers for the request. There is no rightmodeler server and no account."
     },
     {
       "q": "What about turns where Codex ran commands or edited files?",
