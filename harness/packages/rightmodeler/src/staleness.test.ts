@@ -398,7 +398,7 @@ describe("pipeline staleness", { timeout: 120_000 }, () => {
       computeRunSpecDigest({
         stage: "scan",
         repository,
-        scanner: "scan-call-sites-v2",
+        scanner: "scan-call-sites-v3",
       }),
     );
     const scanArtifact = await fsStore.get(stages.scan!.outputKey);

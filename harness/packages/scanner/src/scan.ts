@@ -60,6 +60,7 @@ function capabilityRequirements(candidate: CandidateMatch): string[] {
   const requirements: string[] = [];
   if (candidate.needsStructuredOutput) requirements.push("structured_output");
   if (candidate.needsTools) requirements.push("tools");
+  if (candidate.needsToolChoice === true) requirements.push("tool_choice");
   return requirements;
 }
 
@@ -182,6 +183,9 @@ export function scanContent(
       ...(candidate.traceKey === undefined
         ? {}
         : { traceKey: candidate.traceKey }),
+      ...(candidate.traceKeyFromCaller === true
+        ? { traceKeyFromCaller: true }
+        : {}),
       observedCostUsd: 0,
       downstreamStepIds: [],
       candidates: [],

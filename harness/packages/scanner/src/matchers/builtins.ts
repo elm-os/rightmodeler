@@ -18,6 +18,10 @@ function aiSdkFileAnchor(callee: string): RegExp {
 const outputTextOnly = /\b(?:experimental_)?output\s*:\s*Output\.text\s*\(/;
 const telemetryFunctionId =
   /\b(?:experimental_)?telemetry\s*:\s*\{(?:[^{}]|\{[^{}]*\})*?\bfunctionId\s*:\s*(["'])([^"'\\\r\n]+)\1/;
+// Any functionId key in the telemetry object, shorthand included. The group captures a
+// whole literal value, so a match without it is a value the caller supplies.
+const telemetryFunctionIdKey =
+  /\b(?:experimental_)?telemetry\s*:\s*\{(?:[^{}]|\{[^{}]*\})*?(?<=[{,]\s*)functionId\s*(?:[,}]|:\s*("[^"]*"(?=\s*[,}])|'[^']*'(?=\s*[,}])|`[^`$]*`(?=\s*[,}]))?)/;
 
 function aiSdkCallDetails(
   candidate: CandidateMatch,
@@ -25,6 +29,8 @@ function aiSdkCallDetails(
 ): CandidateMatch {
   const keys = candidate.normalizedCallShape.argumentKeys;
   const traceKey = telemetryFunctionId.exec(callText)?.[2];
+  const callerKey =
+    traceKey === undefined ? telemetryFunctionIdKey.exec(callText) : null;
   return {
     ...candidate,
     needsStructuredOutput:
@@ -32,6 +38,9 @@ function aiSdkCallDetails(
       ((keys.includes("output") || keys.includes("experimental_output")) &&
         !outputTextOnly.test(callText)),
     ...(traceKey === undefined ? {} : { traceKey }),
+    ...(callerKey !== null && callerKey[1] === undefined
+      ? { traceKeyFromCaller: true }
+      : {}),
   };
 }
 

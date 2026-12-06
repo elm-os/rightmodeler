@@ -25775,6 +25775,8 @@ var stepRecordSchema = external_exports.strictObject({
   evaluatorLadder: external_exports.array(external_exports.string()),
   currentModel: external_exports.string().min(1).nullable(),
   traceKey: external_exports.string().min(1).optional(),
+  traceKeyFromCaller: external_exports.literal(true).optional(),
+  callerKeyOf: external_exports.string().min(1).optional(),
   observedCostUsd: external_exports.number().nonnegative(),
   downstreamStepIds: external_exports.array(external_exports.string().min(1)),
   candidates: external_exports.array(external_exports.json()),
@@ -33550,6 +33552,7 @@ function candidateFromText(params) {
     enclosingSymbolPath: symbol2,
     normalizedCallShape,
     needsTools: params.needsTools === true || keys.includes("tools"),
+    needsToolChoice: keys.includes("toolChoice") || keys.includes("tool_choice"),
     needsStructuredOutput: params.needsStructuredOutput === true,
     modelId: extractModelId(params.matchedText),
     line: params.content.slice(0, params.position).split("\n").length
@@ -34433,13 +34436,16 @@ function aiSdkFileAnchor(callee) {
 }
 var outputTextOnly = /\b(?:experimental_)?output\s*:\s*Output\.text\s*\(/;
 var telemetryFunctionId = /\b(?:experimental_)?telemetry\s*:\s*\{(?:[^{}]|\{[^{}]*\})*?\bfunctionId\s*:\s*(["'])([^"'\\\r\n]+)\1/;
+var telemetryFunctionIdKey = /\b(?:experimental_)?telemetry\s*:\s*\{(?:[^{}]|\{[^{}]*\})*?(?<=[{,]\s*)functionId\s*(?:[,}]|:\s*("[^"]*"(?=\s*[,}])|'[^']*'(?=\s*[,}])|`[^`$]*`(?=\s*[,}]))?)/;
 function aiSdkCallDetails(candidate, callText) {
   const keys = candidate.normalizedCallShape.argumentKeys;
   const traceKey = telemetryFunctionId.exec(callText)?.[2];
+  const callerKey = traceKey === void 0 ? telemetryFunctionIdKey.exec(callText) : null;
   return {
     ...candidate,
     needsStructuredOutput: candidate.needsStructuredOutput || (keys.includes("output") || keys.includes("experimental_output")) && !outputTextOnly.test(callText),
-    ...traceKey === void 0 ? {} : { traceKey }
+    ...traceKey === void 0 ? {} : { traceKey },
+    ...callerKey !== null && callerKey[1] === void 0 ? { traceKeyFromCaller: true } : {}
   };
 }
 function aiSdkCallMatcher(options) {
@@ -34858,6 +34864,8 @@ function capabilityRequirements(candidate) {
     requirements.push("structured_output");
   if (candidate.needsTools)
     requirements.push("tools");
+  if (candidate.needsToolChoice === true)
+    requirements.push("tool_choice");
   return requirements;
 }
 function message(error51) {
@@ -34946,6 +34954,7 @@ function scanContent(normalizedPath, content, matchers, projectId3) {
     evaluatorLadder: [],
     currentModel: candidate.modelId ?? null,
     ...candidate.traceKey === void 0 ? {} : { traceKey: candidate.traceKey },
+    ...candidate.traceKeyFromCaller === true ? { traceKeyFromCaller: true } : {},
     observedCostUsd: 0,
     downstreamStepIds: [],
     candidates: [],
@@ -46698,7 +46707,7 @@ var DEFAULT_QUALITY_FLOOR = 0.85;
 var AVAILABILITY_FLOOR = 0.7;
 var GATE_POLICY_BASE_VERSION = "phase-a-v3";
 var REPLAY_PROMPT_REVISION = "replay-prompt-v1";
-var SCAN_REVISION = "scan-call-sites-v2";
+var SCAN_REVISION = "scan-call-sites-v3";
 var TRACE_BINDING_REVISION = "trace-key-first-v1";
 var TRACE_READER_REVISION = "gateway-exclusions-v1";
 var API_KEY_ENV_DEFAULT = "RIGHTMODELER_API_KEY";
