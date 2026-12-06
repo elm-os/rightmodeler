@@ -49219,6 +49219,12 @@ async function executeShortlist(context2, inputDigestValue) {
       });
     }
   }
+  for (const { path, line, families } of callerKeySites(familyPlans, records)) {
+    context2.reporter.warning(
+      "caller_key_binding",
+      `${path}:${line} takes its functionId from the caller. ${families.length === 1 ? `Family ${families[0]} is` : `Families ${families.join(", ")} are`} replayed on it by the functionId in their traces, not by a literal in the code. apply will not edit this call.`
+    );
+  }
   const key = artifactKey(context2, "shortlist", inputDigestValue);
   if (await context2.store.get(key) !== null) return key;
   await putImmutableJson(context2.store, key, {
@@ -49235,6 +49241,26 @@ async function executeShortlist(context2, inputDigestValue) {
     cases
   });
   return key;
+}
+function callerKeySites(familyPlans, records) {
+  const recordById = new Map(records.map((record2) => [record2.stepId, record2]));
+  const sites = /* @__PURE__ */ new Map();
+  for (const { familyId, stepIds } of familyPlans) {
+    for (const stepId of stepIds) {
+      const record2 = recordById.get(stepId);
+      if (record2?.callerKeyOf === void 0) continue;
+      const site = sites.get(record2.callerKeyOf) ?? {
+        path: record2.callSite.path,
+        line: record2.callSite.line,
+        families: []
+      };
+      site.families.push(familyId);
+      sites.set(record2.callerKeyOf, site);
+    }
+  }
+  return [...sites.values()].map((site) => ({ ...site, families: site.families.sort(compareText) })).sort(
+    (left, right) => compareText(left.path, right.path) || left.line - right.line
+  );
 }
 async function plannedReleaseWindow(context2) {
   if (context2.releasedSince === void 0 && context2.releasedUntil === void 0 && (await readReproofRequests(context2.store, context2.projectId)).some(
@@ -51875,6 +51901,10 @@ async function buildReport(context2, ledger) {
     auditWorksheetSchema
   );
   const codeContext = await reportCodeContext(context2);
+  const callerKeyed = callerKeySites(
+    plan.familyPlans,
+    (await loadReconcile(context2)).records
+  );
   const receipts = familyReceipts(
     ledger,
     plan,
@@ -51958,6 +51988,7 @@ async function buildReport(context2, ledger) {
     }),
     apply: lifecycleReport(ledger.lifecycleEvents),
     ...codeContext === void 0 ? {} : { codeContext },
+    ...callerKeyed.length === 0 ? {} : { callerKeySites: callerKeyed },
     ...candidates === void 0 ? {} : { candidates }
   };
 }
@@ -51978,6 +52009,20 @@ function renderReport(report) {
     const confidence11 = verdict.naiveInterval ? `${formatRate2(verdict.naiveInterval.lower)} to ${formatRate2(verdict.naiveInterval.upper)}` : `${formatRate2(verdict.clusterBootstrapLow ?? 0)} lower`;
     lines.push(
       `| ${verdict.familyId} | ${family.decisionDisplay} | ${evaluatorRates} | ${verdict.availability.availableExecutions}/${verdict.availability.executions} (${formatRate2(verdict.availability.rate)}) | ${verdict.excludedExecutions}/${verdict.nExecutions} (${formatRate2(verdict.excludedFraction)}) | ${formatRate2(verdict.worstCaseBound)} | ${confidence11} | ${verdict.abstainReason === void 0 ? "" : formatAbstention(verdict.abstainReason)} |`
+    );
+  }
+  if (report.callerKeySites !== void 0) {
+    lines.push(
+      "",
+      "## Call sites that take their functionId from the caller",
+      "",
+      "These families are tied to the call site by the functionId in their traces, not by a literal in the code. apply does not edit such a call site.",
+      "",
+      "| Call site | Families |",
+      "| --- | --- |",
+      ...report.callerKeySites.map(
+        ({ path, line, families }) => `| ${path}:${line} | ${families.join(", ")} |`
+      )
     );
   }
   lines.push(

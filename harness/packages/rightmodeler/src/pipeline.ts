@@ -3580,6 +3580,12 @@ async function executeShortlist(
       });
     }
   }
+  for (const { path, line, families } of callerKeySites(familyPlans, records)) {
+    context.reporter.warning(
+      "caller_key_binding",
+      `${path}:${line} takes its functionId from the caller. ${families.length === 1 ? `Family ${families[0]} is` : `Families ${families.join(", ")} are`} replayed on it by the functionId in their traces, not by a literal in the code. apply will not edit this call.`,
+    );
+  }
 
   const key = artifactKey(context, "shortlist", inputDigestValue);
   // The first plan built for these inputs fixes their release window.
@@ -3598,6 +3604,39 @@ async function executeShortlist(
     cases,
   });
   return key;
+}
+
+// Each call site that takes its functionId from the caller, with the families planned on
+// a step derived from it. A derived record copies its helper's call site, which trimming
+// by position can leave out of the records.
+function callerKeySites(
+  familyPlans: readonly FamilyPlan[],
+  records: readonly StepRecord[],
+): Array<{ path: string; line: number; families: string[] }> {
+  const recordById = new Map(records.map((record) => [record.stepId, record]));
+  const sites = new Map<
+    string,
+    { path: string; line: number; families: string[] }
+  >();
+  for (const { familyId, stepIds } of familyPlans) {
+    for (const stepId of stepIds) {
+      const record = recordById.get(stepId);
+      if (record?.callerKeyOf === undefined) continue;
+      const site = sites.get(record.callerKeyOf) ?? {
+        path: record.callSite.path,
+        line: record.callSite.line,
+        families: [],
+      };
+      site.families.push(familyId);
+      sites.set(record.callerKeyOf, site);
+    }
+  }
+  return [...sites.values()]
+    .map((site) => ({ ...site, families: site.families.sort(compareText) }))
+    .sort(
+      (left, right) =>
+        compareText(left.path, right.path) || left.line - right.line,
+    );
 }
 
 async function plannedReleaseWindow(
@@ -6912,6 +6951,9 @@ interface ReportData {
     eventCount: number;
   }>;
   codeContext?: CodeContext;
+  // Present only when a family is planned on a call site that takes its
+  // functionId from the caller, so other reports are unchanged.
+  callerKeySites?: Array<{ path: string; line: number; families: string[] }>;
   // Present only when candidates were named or one costs more, so a report
   // from a default run is unchanged.
   candidates?: {
@@ -7347,6 +7389,10 @@ async function buildReport(
     auditWorksheetSchema,
   );
   const codeContext = await reportCodeContext(context);
+  const callerKeyed = callerKeySites(
+    plan.familyPlans,
+    (await loadReconcile(context)).records,
+  );
   const receipts = familyReceipts(
     ledger,
     plan,
@@ -7439,6 +7485,7 @@ async function buildReport(
     }),
     apply: lifecycleReport(ledger.lifecycleEvents),
     ...(codeContext === undefined ? {} : { codeContext }),
+    ...(callerKeyed.length === 0 ? {} : { callerKeySites: callerKeyed }),
     ...(candidates === undefined ? {} : { candidates }),
   };
 }
@@ -7465,6 +7512,21 @@ function renderReport(report: ReportData): string {
       : `${formatRate(verdict.clusterBootstrapLow ?? 0)} lower`;
     lines.push(
       `| ${verdict.familyId} | ${family.decisionDisplay} | ${evaluatorRates} | ${verdict.availability.availableExecutions}/${verdict.availability.executions} (${formatRate(verdict.availability.rate)}) | ${verdict.excludedExecutions}/${verdict.nExecutions} (${formatRate(verdict.excludedFraction)}) | ${formatRate(verdict.worstCaseBound)} | ${confidence} | ${verdict.abstainReason === undefined ? "" : formatAbstention(verdict.abstainReason)} |`,
+    );
+  }
+  if (report.callerKeySites !== undefined) {
+    lines.push(
+      "",
+      "## Call sites that take their functionId from the caller",
+      "",
+      "These families are tied to the call site by the functionId in their traces, not by a literal in the code. apply does not edit such a call site.",
+      "",
+      "| Call site | Families |",
+      "| --- | --- |",
+      ...report.callerKeySites.map(
+        ({ path, line, families }) =>
+          `| ${path}:${line} | ${families.join(", ")} |`,
+      ),
     );
   }
   lines.push(

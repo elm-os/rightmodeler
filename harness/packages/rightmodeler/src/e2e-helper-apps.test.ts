@@ -160,6 +160,14 @@ async function initThroughReport(repo: string, traces: string) {
     }>;
   };
   const storeRoot = join(repo, ".rightmodeler");
+  const warnings = result.stderr
+    .split("\n")
+    .filter(Boolean)
+    .map(
+      (line) =>
+        JSON.parse(line) as { event?: string; code: string; message: string },
+    )
+    .filter(({ event }) => event === "warning");
   return {
     code: result.code,
     stderr: result.stderr,
@@ -170,12 +178,14 @@ async function initThroughReport(repo: string, traces: string) {
       ]),
     ),
     verdicts: output.verdicts,
-    warnings: result.stderr
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as { event?: string; code: string })
-      .filter(({ event }) => event === "warning")
-      .map(({ code }) => code),
+    warnings: warnings.map(({ code }) => code),
+    callerKeyWarnings: warnings
+      .filter(({ code }) => code === "caller_key_binding")
+      .map(({ message }) => message),
+    report: await readFile(
+      join(storeRoot, "project", "reports", "report.md"),
+      "utf8",
+    ),
     scan: (
       (await readStageArtifact(storeRoot, "scan")) as {
         records: StoredRecord[];
@@ -312,6 +322,26 @@ function outsideCall(path: string, line: number): Refusal {
   };
 }
 
+const allFamiliesOn = (site: string) =>
+  `${site} takes its functionId from the caller. Families enrich-keywords, enrich-summary, router are replayed on it by the functionId in their traces, not by a literal in the code. apply will not edit this call.`;
+
+// The report section that lists each helper with the families planned on it.
+function callerKeySection(rows: readonly string[]): string {
+  return [
+    "## Call sites that take their functionId from the caller",
+    "",
+    "These families are tied to the call site by the functionId in their traces, not by a literal in the code. apply does not edit such a call site.",
+    "",
+    "| Call site | Families |",
+    "| --- | --- |",
+    ...rows,
+    "",
+    "## Blocked families",
+  ].join("\n");
+}
+
+const sectionTitle = "## Call sites that take their functionId from the caller";
+
 // One scanned helper and one derived record per family on it, each planned on its own
 // derived step.
 function expectDerivedPerFamily(
@@ -360,7 +390,15 @@ describe("helper apps on reference cases", () => {
       const run = await initThroughReport(repo, traces);
 
       expect(run.code, run.stderr).toBe(1);
-      expect(run.warnings).toEqual([]);
+      expect(run.warnings).toEqual(["caller_key_binding"]);
+      expect(run.callerKeyWarnings).toEqual([
+        allFamiliesOn("src/lib/llm.ts:12"),
+      ]);
+      expect(run.report).toContain(
+        callerKeySection([
+          "| src/lib/llm.ts:12 | enrich-keywords, enrich-summary, router |",
+        ]),
+      );
       expect(run.outcomes).toEqual({
         "enrich-keywords": "recommend",
         "enrich-summary": "recommend",
@@ -386,7 +424,13 @@ describe("helper apps on reference cases", () => {
     const run = await initThroughReport(repo, traces);
 
     expect(run.code, run.stderr).toBe(1);
-    expect(run.warnings).toEqual([]);
+    expect(run.warnings).toEqual(["caller_key_binding"]);
+    expect(run.callerKeyWarnings).toEqual([
+      "src/lib/llm.ts:12 takes its functionId from the caller. Family router is replayed on it by the functionId in their traces, not by a literal in the code. apply will not edit this call.",
+    ]);
+    expect(run.report).toContain(
+      callerKeySection(["| src/lib/llm.ts:12 | router |"]),
+    );
     expect(run.outcomes).toEqual({ router: "recommend" });
     expectDerivedPerFamily(run, ["router"], 12);
     expect(await refusedDryRun(repo, "one-family", storeRoot)).toEqual([
@@ -402,7 +446,8 @@ describe("helper apps on reference cases", () => {
     const run = await initThroughReport(repo, traces);
 
     expect(run.code, run.stderr).toBe(1);
-    expect(run.warnings).toEqual([]);
+    expect(run.warnings).toEqual(["caller_key_binding"]);
+    expect(run.callerKeyWarnings).toEqual([allFamiliesOn("src/lib/llm.ts:11")]);
     expect(run.outcomes).toEqual({
       "enrich-keywords": "recommend",
       "enrich-summary": "recommend",
@@ -434,7 +479,17 @@ describe("helper apps on reference cases", () => {
 
     // A family on two call sites needs cascade confirmation, which needs --modeb-config.
     expect(run.code, run.stderr).toBe(0);
-    expect(run.warnings).toEqual([]);
+    expect(run.warnings).toEqual(["caller_key_binding", "caller_key_binding"]);
+    expect(run.callerKeyWarnings).toEqual([
+      allFamiliesOn("src/lib/llm.ts:4"),
+      allFamiliesOn("src/lib/llm.ts:14"),
+    ]);
+    expect(run.report).toContain(
+      callerKeySection([
+        "| src/lib/llm.ts:4 | enrich-keywords, enrich-summary, router |",
+        "| src/lib/llm.ts:14 | enrich-keywords, enrich-summary, router |",
+      ]),
+    );
     expect(run.outcomes).toEqual({
       "enrich-keywords": "recommend (unconfirmed)",
       "enrich-summary": "recommend (unconfirmed)",
@@ -486,6 +541,7 @@ describe("helper apps on reference cases", () => {
 
     expect(run.code, run.stderr).toBe(0);
     expect(run.warnings).toEqual([]);
+    expect(run.report).not.toContain(sectionTitle);
     expect(run.scan).toHaveLength(1);
     expect(run.scan[0]!.traceKeyFromCaller).toBeUndefined();
     expect(run.reconcile).toHaveLength(1);
@@ -557,6 +613,8 @@ describe("helper apps on reference cases", () => {
         .filter(({ callerKeyOf }) => callerKeyOf === helper.stepId)
         .map(({ traceKey }) => traceKey),
     ).toEqual(textFamilies);
+    // The derived records carry the helper's call site, so the warning still names it.
+    expect(run.callerKeyWarnings).toEqual([allFamiliesOn("src/lib/llm.ts:12")]);
 
     expect(await refusedDryRun(repo, "object-args", storeRoot)).toEqual([
       outsideCall("src/lib/llm.ts", 12),
@@ -596,6 +654,9 @@ describe("helper apps on reference cases", () => {
         callerKeyOf === undefined ? [] : [traceKey],
       ),
     ).toEqual(["enrich-keywords", "enrich-summary"]);
+    // The enrich families abstain at planning, so nothing is replayed on the helper.
+    expect(run.callerKeyWarnings).toEqual([]);
+    expect(run.report).not.toContain(sectionTitle);
 
     const applied = await applyTo(repo, "object-args", {
       dryRun: false,

@@ -205,9 +205,10 @@ describe("lookup-table app on reference cases", () => {
         abstainReason: { reason: "bound_call_sites_not_replayable" },
       });
     }
-    expect(await readFile(output.reportPath, "utf8")).toContain(
-      "bound_call_sites_not_replayable",
-    );
+    const report = await readFile(output.reportPath, "utf8");
+    expect(report).toContain("bound_call_sites_not_replayable");
+    // Every call here writes its functionId as a literal.
+    expect(report).not.toContain("take their functionId from the caller");
     expect(await allFileText(storeRoot)).not.toContain(secret);
   });
 });
