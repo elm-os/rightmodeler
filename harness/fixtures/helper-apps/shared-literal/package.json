@@ -1,0 +1,8 @@
+{
+  "name": "rightmodeler-helper-shared-literal-fixture",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "ai": "7.0.110"
+  }
+}

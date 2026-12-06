@@ -1,0 +1,8 @@
+{
+  "name": "rightmodeler-helper-object-args-fixture",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "ai": "7.0.110"
+  }
+}
