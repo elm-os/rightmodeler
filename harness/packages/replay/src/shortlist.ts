@@ -12,6 +12,7 @@ export interface ReplayStep {
   stepId: string;
   evidenceQuestionId: string;
   currentModel: string | null;
+  tracedModel?: string;
   needsTools: boolean;
   needsStructuredOutput: boolean;
   observedContextTokens: number;
@@ -44,6 +45,7 @@ export interface StepShortlist {
   droppedByOutputCeiling: number;
   droppedByReleaseWindow: number;
   resolvedCurrentModelId?: string;
+  currentModelSource?: "traces";
   namedCandidatesLeftOut?: readonly { modelId: string; reason: string }[];
   abstention?: ShortlistAbstention;
 }
@@ -87,6 +89,33 @@ export function resolveCurrentModel(
   return { kind: "absent" };
 }
 
+// A model written in the code can be a lookup key such as modelFor("router"). When the
+// catalog does not know it and the step's cases all ran one model that it does know, that
+// model is the current one.
+export function resolveStepModel(
+  catalog: readonly ModelCatalogEntry[],
+  step: { readonly currentModel: string | null; readonly tracedModel?: string },
+):
+  | (CurrentModelResolution & { readonly source?: undefined })
+  | {
+      kind: "exact" | "resolved";
+      model: ModelCatalogEntry;
+      readonly source: "traces";
+    } {
+  const scanned = resolveCurrentModel(catalog, step.currentModel);
+  if (
+    scanned.kind !== "absent" ||
+    step.currentModel === null ||
+    step.tracedModel === undefined
+  ) {
+    return scanned;
+  }
+  const traced = resolveCurrentModel(catalog, step.tracedModel);
+  return traced.kind === "exact" || traced.kind === "resolved"
+    ? { ...traced, source: "traces" as const }
+    : scanned;
+}
+
 export function shortlist(
   stepRecords: readonly ReplayStep[],
   catalog: readonly ModelCatalogEntry[],
@@ -114,7 +143,7 @@ export function shortlist(
     ) {
       throw new Error("observedContextTokens must be a non-negative integer");
     }
-    const resolution = resolveCurrentModel(catalog, step.currentModel);
+    const resolution = resolveStepModel(catalog, step);
     if (resolution.kind === "ambiguous") {
       return {
         stepId: step.stepId,
@@ -144,8 +173,9 @@ export function shortlist(
       };
     }
     const current = resolution.model;
+    const fromTraces = resolution.source === "traces";
     const resolvedCurrentModelId =
-      resolution.kind === "resolved" ? current.id : undefined;
+      resolution.kind === "resolved" || fromTraces ? current.id : undefined;
     const currentPrice = blendedPrice(current);
     const capable = rankable.filter(
       (candidate) =>
@@ -220,6 +250,7 @@ export function shortlist(
         ...(resolvedCurrentModelId === undefined
           ? {}
           : { resolvedCurrentModelId }),
+        ...(fromTraces ? { currentModelSource: "traces" as const } : {}),
         abstention: {
           kind: "no-priced-candidates",
           message:
@@ -296,6 +327,7 @@ export function shortlist(
       ...(resolvedCurrentModelId === undefined
         ? {}
         : { resolvedCurrentModelId }),
+      ...(fromTraces ? { currentModelSource: "traces" as const } : {}),
       ...(namedCandidatesLeftOut.length === 0
         ? {}
         : { namedCandidatesLeftOut }),

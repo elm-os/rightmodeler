@@ -25428,6 +25428,9 @@ function computeStepId(input) {
     ...input.traceKey === void 0 ? {} : { traceKey: input.traceKey }
   });
 }
+function computeCallerKeyStepId(callerStepId, family) {
+  return canonicalDigest({ label: "caller-key-step", callerStepId, family });
+}
 function computeEvidenceQuestionId(input) {
   return canonicalDigest({
     corpusVersionId: input.corpusVersionId,
@@ -25775,6 +25778,8 @@ var stepRecordSchema = external_exports.strictObject({
   evaluatorLadder: external_exports.array(external_exports.string()),
   currentModel: external_exports.string().min(1).nullable(),
   traceKey: external_exports.string().min(1).optional(),
+  traceKeyFromCaller: external_exports.literal(true).optional(),
+  callerKeyOf: external_exports.string().min(1).optional(),
   observedCostUsd: external_exports.number().nonnegative(),
   downstreamStepIds: external_exports.array(external_exports.string().min(1)),
   candidates: external_exports.array(external_exports.json()),
@@ -33115,6 +33120,14 @@ function resolveCurrentModel(catalog, currentModel) {
     return { kind: "ambiguous", matches };
   return { kind: "absent" };
 }
+function resolveStepModel(catalog, step) {
+  const scanned = resolveCurrentModel(catalog, step.currentModel);
+  if (scanned.kind !== "absent" || step.currentModel === null || step.tracedModel === void 0) {
+    return scanned;
+  }
+  const traced = resolveCurrentModel(catalog, step.tracedModel);
+  return traced.kind === "exact" || traced.kind === "resolved" ? { ...traced, source: "traces" } : scanned;
+}
 function shortlist(stepRecords, catalog, options = {}) {
   const named = options.named === void 0 || options.named.length === 0 ? void 0 : new Set(options.named);
   const top = named?.size ?? options.top ?? 8;
@@ -33130,7 +33143,7 @@ function shortlist(stepRecords, catalog, options = {}) {
     if (!Number.isSafeInteger(step.observedContextTokens) || step.observedContextTokens < 0) {
       throw new Error("observedContextTokens must be a non-negative integer");
     }
-    const resolution = resolveCurrentModel(catalog, step.currentModel);
+    const resolution = resolveStepModel(catalog, step);
     if (resolution.kind === "ambiguous") {
       return {
         stepId: step.stepId,
@@ -33160,7 +33173,8 @@ function shortlist(stepRecords, catalog, options = {}) {
       };
     }
     const current = resolution.model;
-    const resolvedCurrentModelId = resolution.kind === "resolved" ? current.id : void 0;
+    const fromTraces = resolution.source === "traces";
+    const resolvedCurrentModelId = resolution.kind === "resolved" || fromTraces ? current.id : void 0;
     const currentPrice = blendedPrice(current);
     const capable = rankable.filter((candidate) => candidate.id !== current.id && (named === void 0 || named.has(candidate.id)) && (allow === void 0 || allow.has(candidate.id)) && !deny.has(candidate.id) && (!step.needsTools || candidate.supportsTools) && (!step.needsStructuredOutput || candidate.supportsStructuredOutput) && candidate.contextLength >= step.observedContextTokens);
     const fitsCeiling = (candidate) => step.recordedMaxOutputTokens === void 0 || candidate.maxOutputTokens === void 0 || candidate.maxOutputTokens === null || candidate.maxOutputTokens >= step.recordedMaxOutputTokens;
@@ -33187,6 +33201,7 @@ function shortlist(stepRecords, catalog, options = {}) {
         droppedByOutputCeiling,
         droppedByReleaseWindow: 0,
         ...resolvedCurrentModelId === void 0 ? {} : { resolvedCurrentModelId },
+        ...fromTraces ? { currentModelSource: "traces" } : {},
         abstention: {
           kind: "no-priced-candidates",
           message: "The provider catalog publishes no per-token pricing, so no candidate can be priced against the current model."
@@ -33240,6 +33255,7 @@ function shortlist(stepRecords, catalog, options = {}) {
       droppedByOutputCeiling,
       droppedByReleaseWindow: qualified.length - inWindow.length + (newer.length - newerInWindow.length),
       ...resolvedCurrentModelId === void 0 ? {} : { resolvedCurrentModelId },
+      ...fromTraces ? { currentModelSource: "traces" } : {},
       ...namedCandidatesLeftOut.length === 0 ? {} : { namedCandidatesLeftOut }
     };
   });
@@ -33550,6 +33566,7 @@ function candidateFromText(params) {
     enclosingSymbolPath: symbol2,
     normalizedCallShape,
     needsTools: params.needsTools === true || keys.includes("tools"),
+    needsToolChoice: keys.includes("toolChoice") || keys.includes("tool_choice"),
     needsStructuredOutput: params.needsStructuredOutput === true,
     modelId: extractModelId(params.matchedText),
     line: params.content.slice(0, params.position).split("\n").length
@@ -34433,13 +34450,16 @@ function aiSdkFileAnchor(callee) {
 }
 var outputTextOnly = /\b(?:experimental_)?output\s*:\s*Output\.text\s*\(/;
 var telemetryFunctionId = /\b(?:experimental_)?telemetry\s*:\s*\{(?:[^{}]|\{[^{}]*\})*?\bfunctionId\s*:\s*(["'])([^"'\\\r\n]+)\1/;
+var telemetryFunctionIdKey = /\b(?:experimental_)?telemetry\s*:\s*\{(?:[^{}]|\{[^{}]*\})*?(?<=[{,]\s*)functionId\s*(?:[,}]|:\s*("[^"]*"(?=\s*[,}])|'[^']*'(?=\s*[,}])|`[^`$]*`(?=\s*[,}]))?)/;
 function aiSdkCallDetails(candidate, callText) {
   const keys = candidate.normalizedCallShape.argumentKeys;
   const traceKey = telemetryFunctionId.exec(callText)?.[2];
+  const callerKey = traceKey === void 0 ? telemetryFunctionIdKey.exec(callText) : null;
   return {
     ...candidate,
     needsStructuredOutput: candidate.needsStructuredOutput || (keys.includes("output") || keys.includes("experimental_output")) && !outputTextOnly.test(callText),
-    ...traceKey === void 0 ? {} : { traceKey }
+    ...traceKey === void 0 ? {} : { traceKey },
+    ...callerKey !== null && callerKey[1] === void 0 ? { traceKeyFromCaller: true } : {}
   };
 }
 function aiSdkCallMatcher(options) {
@@ -34825,6 +34845,89 @@ function reconcile(normalizedSteps, stepRecords) {
     ambiguousCallSites: callSites.filter(({ status }) => status === "ambiguous")
   };
 }
+var UNCLASSIFIED_FAMILY = "unclassified";
+function bindCallerKeys(normalizedSteps, stepRecords, base) {
+  const callerSites = stepRecords.filter(({ traceKeyFromCaller }) => traceKeyFromCaller === true);
+  if (callerSites.length === 0) {
+    return { records: [], traceSteps: base.traceSteps };
+  }
+  const literalKeys = new Set(stepRecords.flatMap(({ traceKey }) => traceKey === void 0 ? [] : [traceKey]));
+  const keyedStepIds = new Set(stepRecords.flatMap(({ stepId, traceKey }) => traceKey === void 0 ? [] : [stepId]));
+  const baseByStep = new Map(base.traceSteps.map((traceStep) => [traceStep.normalizedStep, traceStep]));
+  const reachedStepIds = (step) => {
+    const traceStep = baseByStep.get(step);
+    return traceStep?.status === "matched" ? [traceStep.stepId] : traceStep?.status === "ambiguous" ? traceStep.candidateStepIds : [];
+  };
+  const familiesBySite = /* @__PURE__ */ new Map();
+  for (const traceStep of base.traceSteps) {
+    if (traceStep.status !== "matched" || keyedStepIds.has(traceStep.stepId)) {
+      continue;
+    }
+    const families = familiesBySite.get(traceStep.stepId) ?? /* @__PURE__ */ new Set();
+    families.add(traceStep.normalizedStep.family ?? UNCLASSIFIED_FAMILY);
+    familiesBySite.set(traceStep.stepId, families);
+  }
+  const ownSites = /* @__PURE__ */ new Map();
+  for (const families of familiesBySite.values()) {
+    if (families.size === 1) {
+      const [family] = families;
+      ownSites.set(family, (ownSites.get(family) ?? 0) + 1);
+    }
+  }
+  const leftAlone = (family) => family === void 0 || family === UNCLASSIFIED_FAMILY || (ownSites.get(family) ?? 0) >= 2;
+  const protectedSites = new Set(base.traceSteps.flatMap((traceStep) => traceStep.status === "matched" && leftAlone(traceStep.normalizedStep.family) ? [traceStep.stepId] : []));
+  const openSites = callerSites.filter(({ stepId }) => !protectedSites.has(stepId));
+  const stepsByFamily = /* @__PURE__ */ new Map();
+  for (const [index, step] of normalizedSteps.entries()) {
+    if (step.family !== void 0 && step.family !== UNCLASSIFIED_FAMILY && !literalKeys.has(step.family)) {
+      append(stepsByFamily, step.family, {
+        step,
+        traceIndex: baseByStep.get(step)?.traceIndex ?? index
+      });
+    }
+  }
+  const records = [];
+  const rebound = /* @__PURE__ */ new Map();
+  for (const family of [...stepsByFamily.keys()].sort()) {
+    if ((ownSites.get(family) ?? 0) >= 2)
+      continue;
+    const steps = stepsByFamily.get(family);
+    const reached = new Set(steps.flatMap(({ step }) => reachedStepIds(step)));
+    const sites = reached.size === 0 ? openSites : openSites.filter(({ stepId }) => reached.has(stepId));
+    if (sites.length === 0)
+      continue;
+    const siteIds = new Set(sites.map(({ stepId }) => stepId));
+    const moved = steps.filter(({ step }) => reachedStepIds(step).every((stepId) => siteIds.has(stepId)));
+    if (moved.length === 0)
+      continue;
+    const derived = sites.map((site) => {
+      const { traceKeyFromCaller: _fromCaller, ...scanned } = site;
+      return {
+        ...scanned,
+        stepId: computeCallerKeyStepId(site.stepId, family),
+        family,
+        traceKey: family,
+        callerKeyOf: site.stepId
+      };
+    });
+    records.push(...derived);
+    for (const { step, traceIndex } of moved) {
+      rebound.set(step, joinCandidates(step, traceIndex, derived, AMBIGUOUS_TRACE_KEY_REASON, "caller_key"));
+    }
+  }
+  const traceSteps = [
+    ...base.traceSteps.map((traceStep) => rebound.get(traceStep.normalizedStep) ?? traceStep),
+    ...normalizedSteps.flatMap((step) => {
+      const traceStep = rebound.get(step);
+      return traceStep === void 0 || baseByStep.has(step) ? [] : [traceStep];
+    })
+  ];
+  const enriched = enrichCallSites(traceSteps, records);
+  return {
+    records: records.map(({ stepId }) => enriched.get(stepId)),
+    traceSteps
+  };
+}
 
 // ../scanner/dist/scan.js
 import { createHash as createHash4 } from "node:crypto";
@@ -34858,6 +34961,8 @@ function capabilityRequirements(candidate) {
     requirements.push("structured_output");
   if (candidate.needsTools)
     requirements.push("tools");
+  if (candidate.needsToolChoice === true)
+    requirements.push("tool_choice");
   return requirements;
 }
 function message(error51) {
@@ -34946,6 +35051,7 @@ function scanContent(normalizedPath, content, matchers, projectId3) {
     evaluatorLadder: [],
     currentModel: candidate.modelId ?? null,
     ...candidate.traceKey === void 0 ? {} : { traceKey: candidate.traceKey },
+    ...candidate.traceKeyFromCaller === true ? { traceKeyFromCaller: true } : {},
     observedCostUsd: 0,
     downstreamStepIds: [],
     candidates: [],
@@ -40671,12 +40777,34 @@ function buildSwapDiff({
     let stale = false;
     let failure2;
     for (const swap of fileSwaps) {
-      const fresh = freshCandidate(before, path, swap.stepRecord, projectId3);
+      const fresh = freshCandidate(
+        before,
+        path,
+        swap.callerSite?.stepRecord ?? swap.stepRecord,
+        projectId3
+      );
       if (fresh === null) {
         stale = true;
         break;
       }
       const { candidate, calls } = fresh;
+      if (swap.currentModelFromTraces === true) {
+        failure2 = { path, reason: "model_outside_call", line: candidate.line };
+        break;
+      }
+      if (swap.callerSite !== void 0) {
+        const located = locateReplacement(before, candidate, {
+          ...swap,
+          stepRecord: swap.callerSite.stepRecord
+        });
+        failure2 = located !== null && located !== "model_outside_call" ? {
+          path,
+          reason: "shared_call_site",
+          line: candidate.line,
+          families: swap.callerSite.families
+        } : { path, reason: "model_outside_call", line: candidate.line };
+        break;
+      }
       if (calls > 1) {
         failure2 = {
           path,
@@ -42008,6 +42136,16 @@ async function applySwaps({
         code: failure2.reason,
         message: `The model for ${failure2.path}:${failure2.line} is set outside the call (a lookup table, a helper or a variable), so rightmodeler cannot edit it. Change the model identifier where it is defined.`,
         detail: { path: failure2.path, line: failure2.line }
+      });
+    } else if (failure2.reason === "shared_call_site") {
+      reasons.push({
+        code: failure2.reason,
+        message: `The call site ${failure2.path}:${failure2.line} takes its functionId from the caller and serves ${failure2.families.length} traced families (${failure2.families.join(", ")}), so a model change there applies to all of them. rightmodeler does not edit it. Change the model there yourself when every family's verdict supports it, or give each family its own call.`,
+        detail: {
+          path: failure2.path,
+          line: failure2.line,
+          families: [...failure2.families]
+        }
       });
     } else if (failure2.reason === "ambiguous_call_site") {
       reasons.push({
@@ -46698,8 +46836,8 @@ var DEFAULT_QUALITY_FLOOR = 0.85;
 var AVAILABILITY_FLOOR = 0.7;
 var GATE_POLICY_BASE_VERSION = "phase-a-v3";
 var REPLAY_PROMPT_REVISION = "replay-prompt-v1";
-var SCAN_REVISION = "scan-call-sites-v2";
-var TRACE_BINDING_REVISION = "trace-key-first-v1";
+var SCAN_REVISION = "scan-call-sites-v3";
+var TRACE_BINDING_REVISION = "caller-key-v1";
 var TRACE_READER_REVISION = "gateway-exclusions-v1";
 var API_KEY_ENV_DEFAULT = "RIGHTMODELER_API_KEY";
 var USAGE_UNAVAILABLE_REMEDY = "Publish a corpus version built from traces that include token usage. In reference cases, set usage.prompt_tokens and usage.completion_tokens on every line.";
@@ -46727,7 +46865,7 @@ var reconcileOutputSchema = external_exports.strictObject({
       traceId: external_exports.string().min(1),
       stepIndex: external_exports.number().int().nonnegative(),
       stepIds: external_exports.array(external_exports.string().min(1)),
-      via: external_exports.enum(["trajectory_position", "trace_key", "model"]).optional()
+      via: external_exports.enum(["trajectory_position", "trace_key", "model", "caller_key"]).optional()
     })
   ).default([])
 });
@@ -46775,6 +46913,7 @@ var replayPlanStepSchema = external_exports.strictObject({
   stepId: external_exports.string().min(1),
   evidenceQuestionId: external_exports.string().min(1),
   currentModel: external_exports.string().min(1).nullable(),
+  tracedModel: external_exports.string().min(1).optional(),
   needsTools: external_exports.boolean(),
   needsStructuredOutput: external_exports.boolean(),
   observedContextTokens: external_exports.number().int().nonnegative(),
@@ -46798,7 +46937,7 @@ var familyPlanSchema = external_exports.strictObject({
     observed: external_exports.number().int().nonnegative(),
     required: external_exports.number().int().nonnegative()
   }).optional(),
-  binding: external_exports.enum(["trace_key", "trace_match"]).optional(),
+  binding: external_exports.enum(["trace_key", "trace_match", "caller_key"]).optional(),
   leftOutCases: external_exports.number().int().positive().optional()
 });
 var replayPlanSchema = external_exports.strictObject({
@@ -46852,6 +46991,7 @@ var replayOutputSchema = external_exports.strictObject({
       droppedByOutputCeiling: external_exports.number().int().nonnegative().default(0),
       droppedByReleaseWindow: external_exports.number().int().nonnegative().default(0),
       resolvedCurrentModelId: external_exports.string().min(1).optional(),
+      currentModelSource: external_exports.literal("traces").optional(),
       namedCandidatesLeftOut: external_exports.array(
         external_exports.strictObject({
           modelId: external_exports.string().min(1),
@@ -47297,7 +47437,7 @@ async function estimateReplay(options) {
     emptiedByWindow: /* @__PURE__ */ new Set()
   };
   const candidates = dropJudgeVendorCandidates(context2, selection.shortlists);
-  reportShortlistAbstentions(context2, plan, candidates);
+  await reportShortlistAbstentions(context2, plan, candidates);
   assertPricedCandidates(routes.candidates.label, candidates);
   reportCandidateSelection(
     context2,
@@ -47345,8 +47485,17 @@ async function estimateReplay(options) {
       withCurrentPricing(plan, known, candidates)
     )
   });
+  const derivedFamilies = new Map(
+    (await loadReconcile(context2)).records.flatMap(
+      ({ stepId, callerKeyOf, family }) => callerKeyOf === void 0 ? [] : [[stepId, family]]
+    )
+  );
   return {
     ...estimate,
+    shortlist: estimate.shortlist.map(({ stepId, ...entry }) => {
+      const family = derivedFamilies.get(stepId);
+      return family === void 0 ? { stepId, ...entry } : { stepId, family, binding: "caller_key", ...entry };
+    }),
     ...usesPlanRoute(context2) ? {
       basis: `List-price equivalents from the price list ${context2.catalogReference ?? DEFAULT_PLAN_PRICE_LIST} for calls made through a plan you are signed in to (charged to that plan's usage allowance, not billed in dollars), and current provider catalog pricing for any API route. Worst-case candidate reservation from corpus token bounds; holdout uses the most expensive possible family winner. Judge calls are priced at two calls per replayed cell. A plan route sets no output cap, so actual use can exceed this figure.${estimate.preferenceCalls === void 0 ? "" : PREFERENCE_BASIS}`
     } : {},
@@ -47730,7 +47879,9 @@ async function recoverApprovedSwapSet(context2, event) {
   for (const scanOutput of scans) {
     const scanStepIds = new Set(scanOutput.records.map(({ stepId }) => stepId));
     for (const reconciliation of reconciliations.filter(
-      ({ records }) => records.every(({ stepId }) => scanStepIds.has(stepId))
+      ({ records }) => records.every(
+        ({ stepId, callerKeyOf }) => scanStepIds.has(callerKeyOf ?? stepId)
+      )
     )) {
       const records = new Map(
         reconciliation.records.map((record2) => [record2.stepId, record2])
@@ -47942,13 +48093,24 @@ async function prepareApply(context2) {
     })),
     owners: ownerResolutions
   });
+  const callerSite = (stepId) => ({
+    stepRecord: scanOutput.records.find((record2) => record2.stepId === stepId),
+    families: records.filter(({ callerKeyOf }) => callerKeyOf === stepId).map(({ family }) => family).sort(compareText)
+  });
+  const tracedStepIds = new Set(
+    replay.candidates.flatMap(
+      ({ stepId, currentModelSource }) => currentModelSource === "traces" ? [stepId] : []
+    )
+  );
   const verdicts = families.map((family) => {
     const familyRecords = plan.steps.filter(({ family: familyId }) => familyId === family.familyId).map(({ stepId }) => records.find((record2) => record2.stepId === stepId)).filter((record2) => record2 !== void 0);
     const candidate = family.selection.status === "selected" ? family.selection.selectedCandidateId : void 0;
     const swaps = candidate === void 0 || familyRecords.some(({ currentModel }) => currentModel === null) ? [] : familyRecords.map((stepRecord) => ({
       stepRecord,
       fromModel: stepRecord.currentModel,
-      toModel: candidate
+      toModel: candidate,
+      ...stepRecord.callerKeyOf === void 0 ? {} : { callerSite: callerSite(stepRecord.callerKeyOf) },
+      ...tracedStepIds.has(stepRecord.stepId) ? { currentModelFromTraces: true } : {}
     }));
     const radius = radii.find(({ familyId }) => familyId === family.familyId);
     if (radius === void 0) {
@@ -48729,15 +48891,17 @@ async function executeReconcile(context2, inputDigestValue) {
     }
     return scanOutput.records;
   })();
-  const normalizedSteps = !keyed && records.every(({ currentModel }) => currentModel === null) ? ingestOutput.runs.filter(({ steps }) => steps.length === records.length).flatMap(
-    ({ traceId, steps }) => steps.map((step) => ({ ...step, traceId }))
-  ) : ingestOutput.runs.flatMap(
+  const runSteps = ingestOutput.runs.map(
     ({ traceId, steps }) => steps.map((step) => ({ ...step, traceId }))
   );
+  const allSteps = runSteps.flat();
+  const normalizedSteps = !keyed && records.every(({ currentModel }) => currentModel === null) ? runSteps.filter((steps) => steps.length === records.length).flat() : allSteps;
   const result2 = reconcile(normalizedSteps, records);
-  const reconciledRecords = result2.callSites.map(
-    ({ stepRecord }) => stepRecord
-  );
+  const callerKeys = context2.modeBConfig === void 0 ? bindCallerKeys(allSteps, scanOutput.records, result2) : { records: [], traceSteps: result2.traceSteps };
+  const reconciledRecords = [
+    ...result2.callSites.map(({ stepRecord }) => stepRecord),
+    ...callerKeys.records
+  ];
   for (const record2 of reconciledRecords) {
     await putMutableJson(
       context2.store,
@@ -48765,7 +48929,7 @@ async function executeReconcile(context2, inputDigestValue) {
         )
       )
     ],
-    traceStepBindings: result2.traceSteps.map(
+    traceStepBindings: callerKeys.traceSteps.map(
       ({ normalizedStep, status, stepId, candidateStepIds, via }) => ({
         traceId: normalizedStep.traceId,
         stepIndex: normalizedStep.stepIndex,
@@ -48864,10 +49028,16 @@ async function planFamilies(context2, corpus, reconciled, approved) {
       ({ traceKey }) => traceKey === void 0 ? [] : [traceKey]
     )
   );
+  const callerKeyFamilies = new Set(
+    records.flatMap(
+      ({ traceKey, callerKeyOf }) => callerKeyOf === void 0 ? [] : [traceKey]
+    )
+  );
+  const familyBinding = (family, kind) => kind === "trace_key" && callerKeyFamilies.has(family) ? "caller_key" : kind;
   const familiesByStep = /* @__PURE__ */ new Map();
   for (const { content, observation } of corpus.cases) {
     const bound = observation?.traceId === void 0 ? void 0 : bindings.get(traceStepKey(observation.traceId, content.stepIndex));
-    if (keyedFamilies.has(content.family) || bound?.length !== 1 || keyedStepIds.has(bound[0])) {
+    if (keyedFamilies.has(content.family) && !callerKeyFamilies.has(content.family) || bound?.length !== 1 || keyedStepIds.has(bound[0])) {
       continue;
     }
     familiesByStep.set(
@@ -48941,7 +49111,7 @@ async function planFamilies(context2, corpus, reconciled, approved) {
         minimumHoldoutCases: context2.release.minimumHoldoutCases,
         stepIds,
         ...abstainReason === void 0 ? {} : { abstainReason },
-        ...binding !== void 0 ? { binding: binding.kind } : keyedFamilies.has(family) ? { binding: "trace_key" } : {},
+        ...binding !== void 0 ? { binding: familyBinding(family, binding.kind) } : keyedFamilies.has(family) ? { binding: familyBinding(family, "trace_key") } : {},
         ...leftOutCases > 0 ? { leftOutCases } : {}
       },
       caseSteps: placement.caseSteps,
@@ -49023,6 +49193,7 @@ async function executeShortlist(context2, inputDigestValue) {
       stepIds.map((stepId) => [stepId, 0])
     );
     const recordedMaxOutputTokens = /* @__PURE__ */ new Map();
+    const tracedModels = /* @__PURE__ */ new Map();
     for (const split of ["shortlist", "holdout"]) {
       familyCases.filter((corpusCase) => corpusCase.split === split).forEach((corpusCase) => {
         const stepId = caseSteps.get(corpusCase.caseId);
@@ -49060,6 +49231,12 @@ async function executeShortlist(context2, inputDigestValue) {
             corpusCase.observation?.usage?.outputTokens ?? 0
           )
         );
+        tracedModels.set(
+          step.stepId,
+          (tracedModels.get(step.stepId) ?? /* @__PURE__ */ new Set()).add(
+            corpusCase.content.model
+          )
+        );
         cases.push(replayCase);
       });
     }
@@ -49067,11 +49244,13 @@ async function executeShortlist(context2, inputDigestValue) {
       const record2 = assignedRecords.find(
         (candidate) => candidate.stepId === stepId
       );
+      const [tracedModel, ...others] = tracedModels.get(stepId) ?? [];
       steps.push({
         family,
         stepId,
         evidenceQuestionId: evidenceQuestionId2,
         currentModel: record2.currentModel,
+        ...tracedModel === void 0 || others.length > 0 || record2.currentModel === null || tracedModel === record2.currentModel ? {} : { tracedModel },
         needsTools: record2.capabilityRequirements.includes("tools"),
         needsStructuredOutput: record2.capabilityRequirements.includes("structured_output"),
         observedContextTokens: observedContextTokens.get(stepId) ?? 0,
@@ -49080,6 +49259,12 @@ async function executeShortlist(context2, inputDigestValue) {
         } : {}
       });
     }
+  }
+  for (const { path, line, families } of callerKeySites(familyPlans, records)) {
+    context2.reporter.warning(
+      "caller_key_binding",
+      `${path}:${line} takes its functionId from the caller. ${families.length === 1 ? `Family ${families[0]} is` : `Families ${families.join(", ")} are`} replayed on it by the functionId in their traces, not by a literal in the code. apply will not edit this call.`
+    );
   }
   const key = artifactKey(context2, "shortlist", inputDigestValue);
   if (await context2.store.get(key) !== null) return key;
@@ -49097,6 +49282,26 @@ async function executeShortlist(context2, inputDigestValue) {
     cases
   });
   return key;
+}
+function callerKeySites(familyPlans, records) {
+  const recordById = new Map(records.map((record2) => [record2.stepId, record2]));
+  const sites = /* @__PURE__ */ new Map();
+  for (const { familyId, stepIds } of familyPlans) {
+    for (const stepId of stepIds) {
+      const record2 = recordById.get(stepId);
+      if (record2?.callerKeyOf === void 0) continue;
+      const site = sites.get(record2.callerKeyOf) ?? {
+        path: record2.callSite.path,
+        line: record2.callSite.line,
+        families: []
+      };
+      site.families.push(familyId);
+      sites.set(record2.callerKeyOf, site);
+    }
+  }
+  return [...sites.values()].map((site) => ({ ...site, families: site.families.sort(compareText) })).sort(
+    (left, right) => compareText(left.path, right.path) || left.line - right.line
+  );
 }
 async function plannedReleaseWindow(context2) {
   if (context2.releasedSince === void 0 && context2.releasedUntil === void 0 && (await readReproofRequests(context2.store, context2.projectId)).some(
@@ -49338,11 +49543,20 @@ function dropJudgeVendorCandidates(context2, candidates) {
   }
   return kept;
 }
-function reportShortlistAbstentions(context2, plan, candidates) {
+async function reportShortlistAbstentions(context2, plan, candidates) {
+  const records = candidates.some(
+    ({ currentModelSource }) => currentModelSource === "traces"
+  ) ? (await loadReconcile(context2)).records : [];
   const warned = /* @__PURE__ */ new Set();
   for (const assignment of candidates) {
     const step = plan.steps.find(({ stepId }) => stepId === assignment.stepId);
-    const warning = assignment.abstention === void 0 ? assignment.resolvedCurrentModelId === void 0 ? void 0 : {
+    const callSite = records.find(
+      ({ stepId }) => stepId === assignment.stepId
+    )?.callSite;
+    const warning = assignment.abstention === void 0 ? assignment.currentModelSource === "traces" ? {
+      code: "scanned_model_not_in_catalog",
+      message: `Family ${step.family}: the model written at ${callSite.path}:${callSite.line} (${step.currentModel}) is not in the provider catalog. The recorded cases ran ${step.tracedModel}, which is used as the current model. apply will not edit this call.`
+    } : assignment.resolvedCurrentModelId === void 0 ? void 0 : {
       code: "shortlist_current_model_resolved",
       message: `Family ${step.family}: recorded model ${step.currentModel} resolved to catalog model ${assignment.resolvedCurrentModelId}`
     } : {
@@ -49430,7 +49644,7 @@ function reportCandidateSelection(context2, plan, candidates, window, emptiedByW
 function reportNewerAndPricierCandidates(context2, plan, known, candidates) {
   const recorded = (stepId) => {
     const step = plan.steps.find((candidate) => candidate.stepId === stepId);
-    const resolution = resolveCurrentModel(known, step.currentModel);
+    const resolution = resolveStepModel(known, step);
     return {
       family: step.family,
       model: resolution.kind === "exact" || resolution.kind === "resolved" ? resolution.model : void 0
@@ -49477,7 +49691,7 @@ function assertNeutralJudges(plan, known, judgeCatalog, candidates, referenceFam
   for (const { stepId, candidates: stepCandidates } of candidates) {
     if (stepCandidates.length === 0) continue;
     const step = plan.steps.find((candidate) => candidate.stepId === stepId);
-    const resolution = resolveCurrentModel(known, step.currentModel);
+    const resolution = resolveStepModel(known, step);
     const referenceFamily = referenceFamilyByStepId.get(stepId);
     for (const { id, family } of [
       ...resolution.kind === "exact" || resolution.kind === "resolved" ? [resolution.model] : [],
@@ -49583,7 +49797,7 @@ async function executeReplay(context2, inputDigestValue, runId) {
     emptiedByWindow: /* @__PURE__ */ new Set()
   };
   const candidates = dropJudgeVendorCandidates(context2, selection.shortlists);
-  reportShortlistAbstentions(context2, plan, candidates);
+  await reportShortlistAbstentions(context2, plan, candidates);
   assertPricedCandidates(routes.candidates.label, candidates);
   reportCandidateSelection(
     context2,
@@ -50141,7 +50355,7 @@ function reportOnlyFor(pricing) {
 function withCurrentPricing(plan, known, candidates) {
   return candidates.map((assignment) => {
     const step = plan.steps.find(({ stepId }) => stepId === assignment.stepId);
-    const resolution = step === void 0 ? void 0 : resolveCurrentModel(known, step.currentModel);
+    const resolution = step === void 0 ? void 0 : resolveStepModel(known, step);
     return {
       ...assignment,
       ...resolution?.kind === "exact" || resolution?.kind === "resolved" ? { currentPricing: resolution.model.pricing } : {}
@@ -50325,12 +50539,13 @@ async function executeConfirm(context2, inputDigestValue, runId) {
   let confirmedFamilies = 0;
   if (needsConfirmation.size > 0 && context2.modeBConfig === void 0) {
     for (const familyId of needsConfirmation) {
+      const callerKey = plan.familyPlans.find((entry) => entry.familyId === familyId)?.binding === "caller_key";
       confirmations.set(familyId, {
         status: "blocked",
         runSetsUsed: 0,
         culprits: [],
         cascadeSeedStepId: null,
-        blocker: usesPlanRoute(context2) ? "Mode B confirmation runs only when candidates and the judge use the api route; measure this family with --base-url and pass --modeb-config to confirm it." : "Missing --modeb-config for cascade confirmation."
+        blocker: callerKey ? "Sandbox confirmation cannot target a call site that takes its functionId from the caller. Give each call its own literal functionId to confirm this family." : usesPlanRoute(context2) ? "Mode B confirmation runs only when candidates and the judge use the api route; measure this family with --base-url and pass --modeb-config to confirm it." : "Missing --modeb-config for cascade confirmation."
       });
     }
   } else if (needsConfirmation.size > 0) {
@@ -50354,8 +50569,12 @@ async function executeConfirm(context2, inputDigestValue, runId) {
     const configuredRecords = configuredStepRecords(config2, reconciled.records);
     const orderedRecords = topologicalRecords(configuredRecords);
     const runtimeByCanonical = config2.stepMap;
+    const recordModel = (record2) => resolveStepModel(catalog, {
+      currentModel: record2.currentModel,
+      tracedModel: plan.steps.find(({ stepId }) => stepId === record2.stepId)?.tracedModel
+    });
     const runtimeRecords = orderedRecords.map((record2) => {
-      const resolution = resolveCurrentModel(catalog, record2.currentModel);
+      const resolution = recordModel(record2);
       return {
         stepId: runtimeByCanonical[record2.stepId],
         currentModel: resolution.kind === "exact" || resolution.kind === "resolved" ? resolution.model.id : record2.currentModel,
@@ -50450,9 +50669,11 @@ async function executeConfirm(context2, inputDigestValue, runId) {
         const record2 = configuredRecords.find(
           (candidate) => candidate.stepId === stepId
         );
+        const resolution = recordModel(record2);
         return {
           stepId: runtimeByCanonical[stepId],
-          currentModel: record2.currentModel,
+          // Never send a lookup key the catalog does not know as a model.
+          currentModel: resolution.source === "traces" ? resolution.model.id : record2.currentModel,
           candidateModel: selectedCandidateId
         };
       });
@@ -50906,7 +51127,9 @@ async function materializeAggregationFacts(policy, ledger, plan, candidates, eva
     candidates.map((item) => [item.stepId, item.candidates])
   );
   const traceBound = new Map(
-    plan.familyPlans.filter(({ binding }) => binding === "trace_key").map(({ familyId, stepIds }) => [familyId, stepIds.length])
+    plan.familyPlans.filter(
+      ({ binding }) => binding === "trace_key" || binding === "caller_key"
+    ).map(({ familyId, stepIds }) => [familyId, stepIds.length])
   );
   const expectedAssignments = (family, candidateId3, corpusSplit) => plan.cases.filter(
     (item) => item.family === family && item.corpusSplit === corpusSplit && selectedByStep.get(item.stepId)?.some(({ id }) => id === candidateId3)
@@ -51735,6 +51958,10 @@ async function buildReport(context2, ledger) {
     auditWorksheetSchema
   );
   const codeContext = await reportCodeContext(context2);
+  const callerKeyed = callerKeySites(
+    plan.familyPlans,
+    (await loadReconcile(context2)).records
+  );
   const receipts = familyReceipts(
     ledger,
     plan,
@@ -51818,6 +52045,7 @@ async function buildReport(context2, ledger) {
     }),
     apply: lifecycleReport(ledger.lifecycleEvents),
     ...codeContext === void 0 ? {} : { codeContext },
+    ...callerKeyed.length === 0 ? {} : { callerKeySites: callerKeyed },
     ...candidates === void 0 ? {} : { candidates }
   };
 }
@@ -51838,6 +52066,20 @@ function renderReport(report) {
     const confidence11 = verdict.naiveInterval ? `${formatRate2(verdict.naiveInterval.lower)} to ${formatRate2(verdict.naiveInterval.upper)}` : `${formatRate2(verdict.clusterBootstrapLow ?? 0)} lower`;
     lines.push(
       `| ${verdict.familyId} | ${family.decisionDisplay} | ${evaluatorRates} | ${verdict.availability.availableExecutions}/${verdict.availability.executions} (${formatRate2(verdict.availability.rate)}) | ${verdict.excludedExecutions}/${verdict.nExecutions} (${formatRate2(verdict.excludedFraction)}) | ${formatRate2(verdict.worstCaseBound)} | ${confidence11} | ${verdict.abstainReason === void 0 ? "" : formatAbstention(verdict.abstainReason)} |`
+    );
+  }
+  if (report.callerKeySites !== void 0) {
+    lines.push(
+      "",
+      "## Call sites that take their functionId from the caller",
+      "",
+      "These families are tied to the call site by the functionId in their traces, not by a literal in the code. apply does not edit such a call site.",
+      "",
+      "| Call site | Families |",
+      "| --- | --- |",
+      ...report.callerKeySites.map(
+        ({ path, line, families }) => `| ${path}:${line} | ${families.join(", ")} |`
+      )
     );
   }
   lines.push(

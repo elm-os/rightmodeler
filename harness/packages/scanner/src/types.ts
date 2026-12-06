@@ -12,6 +12,13 @@ export interface CandidateMatch {
   needsStructuredOutput: boolean;
   modelId?: string;
   traceKey?: string;
+  /**
+   * Display metadata only, never part of identity. Set when the call passes a functionId
+   * that is not a literal, so the trace key comes from the caller.
+   */
+  traceKeyFromCaller?: true;
+  /** Set when the call's top-level arguments include a tool choice. */
+  needsToolChoice?: boolean;
   /** Display metadata only. This value must never participate in identity. */
   line: number;
   /**

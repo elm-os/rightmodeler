@@ -47,6 +47,7 @@ function actualRecords(rendered: RenderedFile) {
         traceKey: record.traceKey ?? null,
         family: record.family,
         capabilityRequirements: record.capabilityRequirements,
+        traceKeyFromCaller: record.traceKeyFromCaller === true,
       }))
       .sort((a, b) => a.line - b.line),
     collapsed: result.collapsed
@@ -100,11 +101,16 @@ function checkRender(
   }
 }
 
-function forEachSeed(
+// Yields a real macrotask every few seeds, so the worker can answer the test runner during a
+// long run. A resolved promise would not let the event loop turn.
+async function forEachSeed(
   { first, last }: { first: number; last: number },
   check: (file: SwarmFile) => void,
-): void {
+): Promise<void> {
   for (let seed = first; seed <= last; seed += 1) {
+    if (seed % 50 === 0) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
     const file = generateSwarmFile(seed);
     try {
       check(file);
@@ -121,8 +127,8 @@ function forEachSeed(
 describe("scanner swarm", () => {
   it.each(batches)(
     "swarm: found call sites, stepIds and collapsed groups equal the oracle (seeds $first to $last)",
-    (batch) => {
-      forEachSeed(batch, (file) => {
+    async (batch) => {
+      await forEachSeed(batch, (file) => {
         checkRender(file, {});
       });
     },
@@ -130,8 +136,8 @@ describe("scanner swarm", () => {
 
   it.each(batches)(
     "swarm: blank lines and comments between statements keep every stepId (seeds $first to $last)",
-    (batch) => {
-      forEachSeed(batch, (file) => {
+    async (batch) => {
+      await forEachSeed(batch, (file) => {
         const base = checkRender(file, {});
         const edited = checkRender(file, { noise: file.seed * 7 + 1 });
         expect(edited.stepIds).toEqual(base.stepIds);
@@ -141,8 +147,8 @@ describe("scanner swarm", () => {
 
   it.each(batches)(
     "swarm: renaming lookup keys keeps every stepId and moves the literal key read as the model (seeds $first to $last)",
-    (batch) => {
-      forEachSeed(batch, (file) => {
+    async (batch) => {
+      await forEachSeed(batch, (file) => {
         const base = checkRender(file, {});
         const edited = checkRender(file, { renameKeys: true });
         expect(edited.stepIds).toEqual(base.stepIds);
@@ -155,8 +161,8 @@ describe("scanner swarm", () => {
   // keeps its stepIds.
   it.each(batches)(
     "swarm: stripping type arguments keeps the stepIds of every group it does not re-order (seeds $first to $last)",
-    (batch) => {
-      forEachSeed(batch, (file) => {
+    async (batch) => {
+      await forEachSeed(batch, (file) => {
         const base = checkRender(file, {});
         const edited = checkRender(file, { stripGenerics: true });
         const groups = new Map<string, RenderedFile["calls"]>();
@@ -186,8 +192,8 @@ describe("scanner swarm", () => {
 
   it.each(batches)(
     "swarm: identifyCandidates on one matcher's output agrees with the scan (seeds $first to $last)",
-    (batch) => {
-      forEachSeed(batch, (file) => {
+    async (batch) => {
+      await forEachSeed(batch, (file) => {
         const rendered = renderSwarmFile(file);
         const scanned = scanRendered(rendered);
         const masked = maskSource(rendered.source, PATH);
@@ -235,6 +241,14 @@ describe("scanner swarm", () => {
         toolDefinitions: 0,
         lookalikes: 0,
         nestedCallbacks: 0,
+        callerKeyRead: 0,
+        callerKeyShorthand: 0,
+        callerKeyTemplate: 0,
+        callerKeyExperimental: 0,
+        callerKeyLostInCollapse: 0,
+        telemetryObjectUnflagged: 0,
+        toolChoiceWithTools: 0,
+        toolChoiceWithoutTools: 0,
       };
       for (let seed = 1; seed <= 25; seed += 1) {
         const file = generateSwarmFile(seed);
@@ -255,14 +269,37 @@ describe("scanner swarm", () => {
         tally.toolDefinitions += rendered.toolLines.length;
         tally.lookalikes += rendered.lookalikeLines.length;
         const keptIds = new Set(expected.records.map(({ callId }) => callId));
+        for (const record of expected.records) {
+          const requirements = record.capabilityRequirements;
+          if (record.traceKeyFromCaller) tally.callerKeyRead += 1;
+          if (requirements.includes("tool_choice")) {
+            if (requirements.includes("tools")) tally.toolChoiceWithTools += 1;
+            else tally.toolChoiceWithoutTools += 1;
+          }
+        }
         const byGroup = new Map<string, RenderedFile["calls"]>();
         for (const site of rendered.calls) {
-          const { placement, model } = site.call;
+          const { placement, model, telemetry } = site.call;
           if (placement === "interpolation") tally.interpolationMisses += 1;
           if (placement === "aliased") tally.aliasedMisses += 1;
           if (!site.found) continue;
           if (placement === "nested") tally.nestedCallbacks += 1;
           if (model.kind === "lookup") tally.lookupKeyRead += 1;
+          const kept = keptIds.has(site.call.id);
+          if (telemetry.kind === "caller" && kept) {
+            if (telemetry.form === "shorthand") tally.callerKeyShorthand += 1;
+            if (telemetry.form === "template") tally.callerKeyTemplate += 1;
+            if (telemetry.experimental) tally.callerKeyExperimental += 1;
+          }
+          if (
+            (telemetry.kind === "caller" || telemetry.kind === "variable") &&
+            !kept
+          ) {
+            tally.callerKeyLostInCollapse += 1;
+          }
+          if (telemetry.kind === "object" && kept) {
+            tally.telemetryObjectUnflagged += 1;
+          }
           const key = shapeGroupKey(site);
           byGroup.set(key, [...(byGroup.get(key) ?? []), site]);
         }

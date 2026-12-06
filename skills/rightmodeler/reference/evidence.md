@@ -28,7 +28,8 @@ skip stronger deterministic or trajectory evidence.
 
 - `MIN_REVIEW_TRIALS = 10`: included, assessed executions **per evaluator kind**.
 - `MIN_DISTINCT_STEPS = 2`: distinct `stepId` values **per evaluator kind**. A family bound to
-  its call sites by trace key (the literal AI SDK telemetry `functionId`) needs
+  its call sites by trace key (the literal AI SDK telemetry `functionId`, or the `functionId` in
+  its traces at a call site that takes it from the caller) needs
   `min(2, bound call sites)` instead, because its evidence covers every call site that produced
   it. The review-trial and trajectory minimums never relax.
 - `MIN_DISTINCT_TRAJECTORIES = 5`: distinct `trajectoryId` values **per evaluator kind**.
@@ -68,7 +69,16 @@ The exported `ABSTAIN_REASONS` values are:
   produced the traces. The family name comes from the traces (`rightmodeler.family`,
   `gen_ai.prompt.name`, `gen_ai.agent.name`, or the AI SDK `functionId`), so the two must match.
   Call sites of other SDKs carry no trace key; give the call site its own model id, or split the
-  families so each call site serves one.
+  families so each call site serves one. An AI SDK call site that takes its `functionId` from the
+  caller (a helper that passes it on) gives each traced family a step of its own there. Such a
+  family still lands here when it shares that call site with a family that has two or more call
+  sites of its own, or with traced cases that have no family: give every call through the helper a
+  `functionId`, and every reference case a `name`. Under `--modeb-config` no family gets such a
+  step, because the step map names scanned call sites only; a family spread over two such call
+  sites then lands here. Such a family needs confirmation: without `--modeb-config` it stays
+  `recommend (unconfirmed)`, and its blocker asks for a literal `functionId` on each call, which is
+  the remedy. A `functionId` that starts with a literal (`"task-" + name`) is read as that literal;
+  pass the whole `functionId` as one value.
 - `unmatched_call_site_binding`: no scanned call site matches the family's traces (no call site
   pins the traced model and none carries its trace key), or its cases come from a published corpus
   whose traces were not ingested in this run. Replay is skipped before any spend. Point `--repo` at
@@ -94,7 +104,11 @@ The exported `ABSTAIN_REASONS` values are:
 - `replay_operational_block`: replay could not run for the family for an operational reason,
   such as an exhausted budget lease or a blocked provider; the block is recorded, not scored.
 - `provider_catalog_drift`: the provider catalog no longer carries a model the evidence
-  depends on, so the family cannot be priced or replayed as recorded.
+  depends on, so the family cannot be priced or replayed as recorded. A model written in the code
+  that the catalog does not list, such as the key in `modelFor("router")`, ends here only when the
+  cases at that call site ran more than one model, or one the catalog does not list either. When
+  they all ran one listed model, that model is the current model, the run warns
+  `scanned_model_not_in_catalog`, and `apply` refuses the call with `model_outside_call`.
 - `confirmation_model_metadata_missing`: confirmation needed model metadata that the recorded
   evidence does not carry.
 - `confirmation_recorded_content_missing`: confirmation needed recorded case content that is

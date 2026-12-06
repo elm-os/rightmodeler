@@ -83,3 +83,4 @@ These arrive as `warning` events before any model call and do not change the exi
 - `shortlist_candidate_left_out`: a model named with `--candidate` cannot be tried in a family, with the reason.
 - `newer_release_date_unknown`: the catalog gives a family's recorded model no release date, so `--include-newer` adds no models there.
 - `report_only_candidate`: a candidate costs more than the recorded model in a family, with both list prices; it is replayed, judged and reported, and rightmodeler does not open a pull request for it.
+- `scanned_model_not_in_catalog`: the model written at a call site (for example the key in `modelFor("router")`) is not in the provider catalog, and every recorded case of the family at that call site ran one model that is, so that model is used as the current model. `apply` refuses to edit such a call with `model_outside_call`.

@@ -25,6 +25,8 @@ export const stepRecordSchema = z.strictObject({
   evaluatorLadder: z.array(z.string()),
   currentModel: z.string().min(1).nullable(),
   traceKey: z.string().min(1).optional(),
+  traceKeyFromCaller: z.literal(true).optional(),
+  callerKeyOf: z.string().min(1).optional(),
   observedCostUsd: z.number().nonnegative(),
   downstreamStepIds: z.array(z.string().min(1)),
   candidates: z.array(z.json()),

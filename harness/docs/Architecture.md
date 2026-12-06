@@ -94,6 +94,35 @@ replay sample, and a family with none abstains before any spend, with
 `bound_call_sites_not_replayable` when every call site its traces matched needs tools or
 structured output. Nothing is assigned by path order.
 
+One more pass follows that join: the caller-key pass, for AI SDK call sites that take their
+`functionId` from the caller (a variable, a property, the shorthand or a template literal with a
+substitution; the scanner marks them `traceKeyFromCaller`), as a helper that makes every model call
+does. A traced family that no literal key names and that has fewer than two call sites of its own
+gets a derived step at each such call site its trace steps reach, or at every one when they reached
+no call site at all. A derived step is a copy of the call site with its own step id (a digest of the
+call site's step id and the family), the family as its trace key, and `callerKeyOf` naming the call
+site; it takes its model from the family's traces like any call site whose model is unknown. The
+family's trace steps that were bound only to those call sites, or to none, are rebound to the
+derived steps (`via: "caller_key"`), and its family plan's binding is `caller_key`, which counts as
+a trace key binding wherever planning and aggregation ask.
+
+A family with two or more call sites of its own is never rebound, so its placement, step ids and
+evidence do not move. A caller site that such a family, or a trace step with no family, is matched
+to is protected: it gets no derived step and keeps every binding, because otherwise planning would
+stop seeing it shared and that family would gain it as another step. A family gets derived steps
+only when at least one of its trace steps is rebound. Planning then treats it as keyed and spreads
+all of its sendable cases over its derived steps, including cases whose steps stayed on a scanned
+or a protected site, so a family keeps the outcome it had without the pass only when none of its
+steps is rebound. The pass decides from the trace steps, while planning works on corpus cases: with
+an active corpus older than the traces, a site can look shared to the pass and not to planning, and
+such a family is rebound and replayed once under its new step. The pass does not run with
+`--modeb-config`, because a step map names scanned call sites only. So a family planned on derived
+steps that needs confirmation (one spread over two helpers) stays `recommend (unconfirmed)` with a
+blocker that asks for a literal functionId on each call, not for a step map, and with a step map
+its families go back to the outcome they had without the pass. `scan`, the call-site inventory and
+the report's code context list the helper once; `status` counts the derived steps, and `apply`
+never edits a derived step.
+
 ## 3. State
 
 ### Typed facts, not one row type

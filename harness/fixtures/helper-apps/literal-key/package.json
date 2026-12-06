@@ -1,0 +1,11 @@
+{
+  "name": "rightmodeler-literal-key-fixture",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@ai-sdk/otel": "1.0.110",
+    "ai": "7.0.110",
+    "next": "16.4.6",
+    "zod": "4.6.5"
+  }
+}

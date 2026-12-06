@@ -351,6 +351,106 @@ describe("scan", () => {
     ]);
   });
 
+  it("flags a functionId the caller supplies and leaves a literal or a variable telemetry unflagged", async () => {
+    const calls: [string, boolean][] = [
+      ['telemetry: { functionId: "summarize" }', false],
+      [
+        "experimental_telemetry: { isEnabled: true, functionId: 'triage' }",
+        false,
+      ],
+      ["telemetry: { functionId: `summarize` }", false],
+      ["telemetry: { functionId: name }", true],
+      ["telemetry: { functionId }", true],
+      ["telemetry: { isEnabled: true, functionId, metadata: { a: 1 } }", true],
+      ["telemetry: { functionId: `triage-${name}` }", true],
+      [
+        "experimental_telemetry: { metadata: { a: 1 }, functionId: ids.task }",
+        true,
+      ],
+      ["telemetry: options", false],
+      ["telemetry", false],
+      ["telemetry: { metadata: { functionId: name } }", false],
+      ["telemetry: { isEnabled: functionId }", false],
+    ];
+    const records = await scanSource(
+      [
+        'import { generateText } from "ai";',
+        ...calls.map(
+          ([telemetry], index) =>
+            `export async function call${index}(prompt, name, ids, options, telemetry, functionId) {\n  return generateText({ model: "acme/large-1", prompt, ${telemetry} });\n}`,
+        ),
+      ].join("\n"),
+    );
+
+    expect(records).toHaveLength(calls.length);
+    expect(records.map((record) => "traceKeyFromCaller" in record)).toEqual(
+      calls.map(([, flagged]) => flagged),
+    );
+  });
+
+  // A known limit: a functionId that starts with a literal is read as that literal, so the
+  // call is a literal key site and never takes its functionId from the caller.
+  it("reads a concatenated functionId as its leading literal and does not flag it", async () => {
+    const [record, ...others] = await scanSource(
+      [
+        'import { generateText } from "ai";',
+        "export async function call(prompt, name) {",
+        '  return generateText({ model: "acme/large-1", prompt, telemetry: { functionId: "task-" + name } });',
+        "}",
+      ].join("\n"),
+    );
+
+    expect(others).toEqual([]);
+    expect(record!.traceKey).toBe("task-");
+    expect("traceKeyFromCaller" in record!).toBe(false);
+  });
+
+  it("adds the tool_choice requirement when a call sets a tool choice", async () => {
+    const records = await scanSource(
+      [
+        'import { generateText, Output } from "ai";',
+        "export async function pick(prompt) {",
+        '  return generateText({ model: "acme/large-1", prompt, tools, toolChoice: "required" });',
+        "}",
+        "export async function extract(prompt) {",
+        '  return generateText({ model: "acme/large-1", prompt, output: Output.object({ schema }), tools, toolChoice: { type: "tool", toolName: "a" } });',
+        "}",
+        "export async function plain(prompt) {",
+        '  return generateText({ model: "acme/large-1", prompt, tools });',
+        "}",
+        "export async function answer(prompt) {",
+        '  return generateText({ model: "acme/large-1", prompt, system: "Say toolChoice." });',
+        "}",
+      ].join("\n"),
+    );
+    const root = await mkdtemp(join(tmpdir(), "rightmodeler-scanner-py-"));
+    temporaryDirectories.push(root);
+    await writeFile(
+      join(root, "app.py"),
+      [
+        "from openai import OpenAI",
+        "client = OpenAI()",
+        "def route(messages):",
+        '    return client.chat.completions.create(model="acme/large-1", messages=messages, tools=TOOLS, tool_choice="auto")',
+        "def answer(messages):",
+        '    return client.chat.completions.create(model="acme/large-1", messages=messages)',
+      ].join("\n"),
+    );
+    const python = scan(root, createMatcherRegistry(), "p");
+
+    expect(
+      records.map(({ capabilityRequirements }) => capabilityRequirements),
+    ).toEqual([
+      ["tools", "tool_choice"],
+      ["structured_output", "tools", "tool_choice"],
+      ["tools"],
+      [],
+    ]);
+    expect(
+      python.map(({ capabilityRequirements }) => capabilityRequirements),
+    ).toEqual([["tools", "tool_choice"], []]);
+  });
+
   it("marks a structured output request as structured", async () => {
     const records = await scanSource(
       [

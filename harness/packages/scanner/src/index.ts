@@ -17,6 +17,7 @@ export { callOpenParen } from "./matchers/utils.js";
 export {
   AMBIGUOUS_MODEL_ID_REASON,
   AMBIGUOUS_TRACE_KEY_REASON,
+  bindCallerKeys,
   reconcile,
   traceKeyJoin,
 } from "./reconcile.js";

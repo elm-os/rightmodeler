@@ -68,7 +68,8 @@ Apply:
 - `detached_head`: the repository has no current branch to use as the pull request base.
 - `dirty_worktree`: a file the swap touches has uncommitted changes; commit or stash them before applying.
 - `stale_location`: a proposed swap no longer matches its scan-time file digest or no longer has one fresh source location.
-- `model_outside_call`: the call site was found, but its model is set outside the call (a lookup table, a helper or a variable), so `apply` cannot edit it; change the model identifier where it is defined.
+- `model_outside_call`: the call site was found, but its model is set outside the call (a lookup table, a helper or a variable), so `apply` cannot edit it; change the model identifier where it is defined. It is also the answer for a family on a call site that takes its functionId from the caller and does not write the model as a literal (one refusal for the call site), and for a call site whose written model is not in the provider catalog, where the run used the model the recorded cases ran (`scanned_model_not_in_catalog`).
+- `shared_call_site`: the call site takes its functionId from the caller, so it serves every traced family that reaches it through that functionId, and it writes the model itself as a literal, so a model change there applies to all of them; `apply` does not edit it. `detail.families` names the families. Change the model there yourself when every family's verdict supports it, or give each family its own call.
 - `ambiguous_call_site`: the call site stands for several calls with the same shape, so the swap cannot be placed on one of them; give each call its own literal telemetry functionId, or move the calls into separate functions, and run `init` again.
 - `diff_lint_failed`: the proposed diff changes something other than model identifiers.
 - `formatter_blocked`: the repository's formatter changed content outside the proposed swap.

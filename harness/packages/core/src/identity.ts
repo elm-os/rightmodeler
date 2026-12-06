@@ -49,6 +49,14 @@ export function computeStepId(input: StepIdentityInput): string {
   });
 }
 
+// The step for one traced family at a call site that takes its functionId from the caller.
+export function computeCallerKeyStepId(
+  callerStepId: string,
+  family: string,
+): string {
+  return canonicalDigest({ label: "caller-key-step", callerStepId, family });
+}
+
 export function computeEvidenceQuestionId(
   input: EvidenceQuestionIdentityInput,
 ): string {

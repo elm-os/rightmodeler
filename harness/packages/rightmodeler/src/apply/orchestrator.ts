@@ -200,6 +200,7 @@ export type ApplyRefusalCode =
   | "dirty_worktree"
   | "stale_location"
   | "model_outside_call"
+  | "shared_call_site"
   | "ambiguous_call_site"
   | "diff_lint_failed"
   | "formatter_blocked"
@@ -1192,6 +1193,16 @@ export async function applySwaps({
         code: failure.reason,
         message: `The model for ${failure.path}:${failure.line} is set outside the call (a lookup table, a helper or a variable), so rightmodeler cannot edit it. Change the model identifier where it is defined.`,
         detail: { path: failure.path, line: failure.line },
+      });
+    } else if (failure.reason === "shared_call_site") {
+      reasons.push({
+        code: failure.reason,
+        message: `The call site ${failure.path}:${failure.line} takes its functionId from the caller and serves ${failure.families.length} traced families (${failure.families.join(", ")}), so a model change there applies to all of them. rightmodeler does not edit it. Change the model there yourself when every family's verdict supports it, or give each family its own call.`,
+        detail: {
+          path: failure.path,
+          line: failure.line,
+          families: [...failure.families],
+        },
       });
     } else if (failure.reason === "ambiguous_call_site") {
       reasons.push({

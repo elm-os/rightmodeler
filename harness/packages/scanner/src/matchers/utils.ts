@@ -293,6 +293,8 @@ export function candidateFromText(params: {
     enclosingSymbolPath: symbol,
     normalizedCallShape,
     needsTools: params.needsTools === true || keys.includes("tools"),
+    needsToolChoice:
+      keys.includes("toolChoice") || keys.includes("tool_choice"),
     needsStructuredOutput: params.needsStructuredOutput === true,
     modelId: extractModelId(params.matchedText),
     line: params.content.slice(0, params.position).split("\n").length,
