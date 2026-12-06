@@ -31,7 +31,9 @@ const FEATURES = [
   "aliasedImports",
   "interpolation",
 ] as const;
-type Feature = (typeof FEATURES)[number];
+// Drawn from a stream of their own, so every file the features above produce is unchanged.
+const LATER_FEATURES = ["callerFunctionIds", "toolChoice"] as const;
+type Feature = (typeof FEATURES)[number] | (typeof LATER_FEATURES)[number];
 
 type Callee = "generateText" | "streamText" | "generateObject" | "streamObject";
 
@@ -72,7 +74,13 @@ type ModelForm =
 type Telemetry =
   | { kind: "none" }
   | { kind: "literal"; id: string; experimental: boolean }
-  | { kind: "variable" };
+  | { kind: "variable" }
+  | {
+      kind: "caller";
+      form: "member" | "shorthand" | "template";
+      experimental: boolean;
+    }
+  | { kind: "object" };
 
 type Placement =
   "statement" | "callback" | "nested" | "interpolation" | "aliased";
@@ -85,6 +93,7 @@ interface SwarmCall {
   keys: string[];
   order: number[];
   telemetry: Telemetry;
+  toolChoice?: "toolChoice" | "tool_choice";
   placement: Placement;
   multiline: boolean;
   templatePrompt: boolean;
@@ -129,9 +138,13 @@ export function generateSwarmFile(seed: number): SwarmFile {
   const random = mulberry32(seed);
   const pick = <T>(values: readonly T[]): T =>
     values[Math.floor(random() * values.length)]!;
-  const features = Object.fromEntries(
-    FEATURES.map((feature) => [feature, random() < 0.5]),
-  ) as Record<Feature, boolean>;
+  const later = mulberry32(seed ^ 0x5bd1e995);
+  const pickLater = <T>(values: readonly T[]): T =>
+    values[Math.floor(later() * values.length)]!;
+  const features = Object.fromEntries([
+    ...FEATURES.map((feature) => [feature, random() < 0.5]),
+    ...LATER_FEATURES.map((feature) => [feature, later() < 0.5]),
+  ]) as Record<Feature, boolean>;
   const functionIds = features.duplicateFunctionIds
     ? ["shared-task", "other-task"]
     : undefined;
@@ -201,6 +214,47 @@ export function generateSwarmFile(seed: number): SwarmFile {
         const swap = Math.floor(random() * (at + 1));
         [order[at], order[swap]] = [order[swap]!, order[at]!];
       }
+      let laterProperties = 0;
+      if (
+        features.callerFunctionIds &&
+        telemetry.kind === "none" &&
+        later() < 0.6
+      ) {
+        laterProperties += 1;
+        // A telemetry object held in a variable names no functionId the scanner can see.
+        telemetry =
+          later() < 0.2
+            ? { kind: "object" }
+            : {
+                kind: "caller",
+                // A backtick inside a call in template interpolation would end the template.
+                form:
+                  placement === "interpolation"
+                    ? pickLater<"member" | "shorthand">(["member", "shorthand"])
+                    : pickLater<"member" | "shorthand" | "template">([
+                        "member",
+                        "shorthand",
+                        "template",
+                      ]),
+                experimental: later() < 0.4,
+              };
+      }
+      // The scanner reads a tool choice from the argument keys alone, so any call may set one.
+      const toolChoice =
+        features.toolChoice && later() < 0.5
+          ? pickLater<"toolChoice" | "tool_choice">([
+              "toolChoice",
+              "tool_choice",
+            ])
+          : undefined;
+      if (toolChoice !== undefined) laterProperties += 1;
+      for (let extra = 0; extra < laterProperties; extra += 1) {
+        order.splice(
+          Math.floor(later() * (order.length + 1)),
+          0,
+          propertyCount + extra,
+        );
+      }
       const call: SwarmCall = {
         id,
         callee,
@@ -208,6 +262,7 @@ export function generateSwarmFile(seed: number): SwarmFile {
         keys,
         order,
         telemetry,
+        ...(toolChoice === undefined ? {} : { toolChoice }),
         placement,
         multiline: random() < 0.5,
         templatePrompt: placement !== "interpolation" && random() < 0.3,
@@ -265,6 +320,18 @@ function telemetryProperty(telemetry: Telemetry): string {
   if (telemetry.kind === "variable") {
     return "telemetry: { functionId: input.task }";
   }
+  if (telemetry.kind === "object") return "telemetry: input.telemetry";
+  if (telemetry.kind === "caller") {
+    const property =
+      telemetry.form === "shorthand"
+        ? "functionId"
+        : telemetry.form === "template"
+          ? "functionId: `task-${input.task}`"
+          : "functionId: input.task";
+    return telemetry.experimental
+      ? `experimental_telemetry: { isEnabled: true, ${property} }`
+      : `telemetry: { ${property} }`;
+  }
   if (telemetry.kind === "literal" && telemetry.experimental) {
     return `experimental_telemetry: { isEnabled: true, functionId: "${telemetry.id}" }`;
   }
@@ -285,6 +352,10 @@ function propertyText(key: string, call: SwarmCall): string {
       return "tools: input.tools";
     case "output":
       return "output: Output.object({ schema: input.schema })";
+    case "toolChoice":
+      return 'toolChoice: "required"';
+    case "tool_choice":
+      return 'tool_choice: "auto"';
     default:
       return "schema: input.schema";
   }
@@ -302,6 +373,9 @@ function callText(
     ...(call.telemetry.kind === "none"
       ? []
       : [telemetryProperty(call.telemetry)]),
+    ...(call.toolChoice === undefined
+      ? []
+      : [propertyText(call.toolChoice, call)]),
   ];
   const ordered = call.order.map((at) => properties[at]!);
   const name =
@@ -489,6 +563,7 @@ export interface ExpectedRecord {
   traceKey: string | null;
   family: string;
   capabilityRequirements: string[];
+  traceKeyFromCaller: boolean;
 }
 
 export interface ExpectedScan {
@@ -500,10 +575,19 @@ function argumentKeysOf(call: SwarmCall): string[] {
   const telemetry =
     call.telemetry.kind === "none"
       ? []
-      : call.telemetry.kind === "literal" && call.telemetry.experimental
+      : (call.telemetry.kind === "literal" ||
+            call.telemetry.kind === "caller") &&
+          call.telemetry.experimental
         ? ["experimental_telemetry"]
         : ["telemetry"];
-  return [...new Set(["model", ...call.keys, ...telemetry])].sort();
+  return [
+    ...new Set([
+      "model",
+      ...call.keys,
+      ...telemetry,
+      ...(call.toolChoice === undefined ? [] : [call.toolChoice]),
+    ]),
+  ].sort();
 }
 
 export function shapeGroupKey(site: RenderedCall): string {
@@ -575,6 +659,9 @@ export function expectedScan(
         requirements.push("structured_output");
       }
       if (keys.includes("tools")) requirements.push("tools");
+      if (keys.includes("toolChoice") || keys.includes("tool_choice")) {
+        requirements.push("tool_choice");
+      }
       records.push({
         callId: site.call.id,
         line: site.line,
@@ -594,6 +681,10 @@ export function expectedScan(
         traceKey: traceKey ?? null,
         family: traceKey ?? SLUGS[site.call.callee],
         capabilityRequirements: requirements,
+        // Only the kept call of a group reaches the record, so its own telemetry decides.
+        traceKeyFromCaller:
+          site.call.telemetry.kind === "variable" ||
+          site.call.telemetry.kind === "caller",
       });
       kept.push(site);
     }

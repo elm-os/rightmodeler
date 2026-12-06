@@ -47,6 +47,7 @@ function actualRecords(rendered: RenderedFile) {
         traceKey: record.traceKey ?? null,
         family: record.family,
         capabilityRequirements: record.capabilityRequirements,
+        traceKeyFromCaller: record.traceKeyFromCaller === true,
       }))
       .sort((a, b) => a.line - b.line),
     collapsed: result.collapsed
@@ -235,6 +236,14 @@ describe("scanner swarm", () => {
         toolDefinitions: 0,
         lookalikes: 0,
         nestedCallbacks: 0,
+        callerKeyRead: 0,
+        callerKeyShorthand: 0,
+        callerKeyTemplate: 0,
+        callerKeyExperimental: 0,
+        callerKeyLostInCollapse: 0,
+        telemetryObjectUnflagged: 0,
+        toolChoiceWithTools: 0,
+        toolChoiceWithoutTools: 0,
       };
       for (let seed = 1; seed <= 25; seed += 1) {
         const file = generateSwarmFile(seed);
@@ -255,14 +264,37 @@ describe("scanner swarm", () => {
         tally.toolDefinitions += rendered.toolLines.length;
         tally.lookalikes += rendered.lookalikeLines.length;
         const keptIds = new Set(expected.records.map(({ callId }) => callId));
+        for (const record of expected.records) {
+          const requirements = record.capabilityRequirements;
+          if (record.traceKeyFromCaller) tally.callerKeyRead += 1;
+          if (requirements.includes("tool_choice")) {
+            if (requirements.includes("tools")) tally.toolChoiceWithTools += 1;
+            else tally.toolChoiceWithoutTools += 1;
+          }
+        }
         const byGroup = new Map<string, RenderedFile["calls"]>();
         for (const site of rendered.calls) {
-          const { placement, model } = site.call;
+          const { placement, model, telemetry } = site.call;
           if (placement === "interpolation") tally.interpolationMisses += 1;
           if (placement === "aliased") tally.aliasedMisses += 1;
           if (!site.found) continue;
           if (placement === "nested") tally.nestedCallbacks += 1;
           if (model.kind === "lookup") tally.lookupKeyRead += 1;
+          const kept = keptIds.has(site.call.id);
+          if (telemetry.kind === "caller" && kept) {
+            if (telemetry.form === "shorthand") tally.callerKeyShorthand += 1;
+            if (telemetry.form === "template") tally.callerKeyTemplate += 1;
+            if (telemetry.experimental) tally.callerKeyExperimental += 1;
+          }
+          if (
+            (telemetry.kind === "caller" || telemetry.kind === "variable") &&
+            !kept
+          ) {
+            tally.callerKeyLostInCollapse += 1;
+          }
+          if (telemetry.kind === "object" && kept) {
+            tally.telemetryObjectUnflagged += 1;
+          }
           const key = shapeGroupKey(site);
           byGroup.set(key, [...(byGroup.get(key) ?? []), site]);
         }
