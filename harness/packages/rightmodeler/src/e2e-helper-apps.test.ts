@@ -13,7 +13,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { FsStore, readLedger } from "@rightmodeler/core";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { listApprovedSwapSets } from "./pipeline.js";
 import {
@@ -704,57 +704,59 @@ describe("helper apps on reference cases", () => {
     ]);
   });
 
-  // Set by the first literal-key test and read by the second, which runs after it.
-  let literalKey: Awaited<ReturnType<typeof helperApp>> | undefined;
-
-  it("literal-key: replays each lookup key against the model its cases ran", async () => {
-    const app = await helperApp("literal-key", await caseLines());
-    const run = await initThroughReport(app.repo, app.traces);
-    literalKey = app;
-
-    expect(run.code, run.stderr).toBe(1);
-    expect(run.outcomes).toMatchObject({
-      "enrich-keywords": "recommend",
-      "enrich-summary": "recommend",
-      router: "recommend",
+  describe("literal-key", () => {
+    // One run through report, read by both tests below.
+    let app: Awaited<ReturnType<typeof helperApp>>;
+    let run: Awaited<ReturnType<typeof initThroughReport>>;
+    beforeAll(async () => {
+      app = await helperApp("literal-key", await caseLines());
+      run = await initThroughReport(app.repo, app.traces);
     });
-    for (const family of ["chat-agent", "extract-invoice"]) {
-      expect(
-        run.verdicts.find(({ familyId }) => familyId === family),
-      ).toMatchObject({
-        decision: "abstain",
-        abstainReason: { reason: "bound_call_sites_not_replayable" },
-      });
-    }
-    expect(run.warnings).not.toContain("shortlist_current_model_absent");
-    expect(run.warnings).not.toContain("shortlist_current_model_resolved");
-    const notInCatalog = (family: string, site: string, key: string) =>
-      `Family ${family}: the model written at ${site} (${key}) is not in the provider catalog. The recorded cases ran acme/large-1, which is used as the current model. apply will not edit this call.`;
-    expect(run.messages("scanned_model_not_in_catalog").sort()).toEqual([
-      notInCatalog("enrich-keywords", "src/lib/enrich.ts:13", "enricher"),
-      notInCatalog("enrich-summary", "src/lib/enrich.ts:7", "enricher"),
-      notInCatalog("router", "src/lib/router.ts:15", "router"),
-    ]);
-    // The plan keeps the written key and adds the model the cases ran.
-    for (const family of textFamilies) {
-      const plan = run.plans.find(({ familyId }) => familyId === family)!;
-      const [step] = run.steps.filter((entry) => entry.family === family);
-      expect(step).toMatchObject({
-        stepId: plan.stepIds[0],
-        currentModel: family === "router" ? "router" : "enricher",
-        tracedModel: "acme/large-1",
-      });
-    }
-  });
 
-  it("literal-key: apply refuses to edit a lookup key and writes nothing", async () => {
-    if (literalKey === undefined) throw new Error("literal-key was not run");
-    const { repo, storeRoot } = literalKey;
-    // One refusal per file, before any diff: the key is never rewritten.
-    expect(await refusedDryRun(repo, "literal-key", storeRoot)).toEqual([
-      outsideCall("src/lib/enrich.ts", 13),
-      outsideCall("src/lib/router.ts", 15),
-    ]);
+    it("replays each lookup key against the model its cases ran", () => {
+      expect(run.code, run.stderr).toBe(1);
+      expect(run.outcomes).toMatchObject({
+        "enrich-keywords": "recommend",
+        "enrich-summary": "recommend",
+        router: "recommend",
+      });
+      for (const family of ["chat-agent", "extract-invoice"]) {
+        expect(
+          run.verdicts.find(({ familyId }) => familyId === family),
+        ).toMatchObject({
+          decision: "abstain",
+          abstainReason: { reason: "bound_call_sites_not_replayable" },
+        });
+      }
+      expect(run.warnings).not.toContain("shortlist_current_model_absent");
+      expect(run.warnings).not.toContain("shortlist_current_model_resolved");
+      const notInCatalog = (family: string, site: string, key: string) =>
+        `Family ${family}: the model written at ${site} (${key}) is not in the provider catalog. The recorded cases ran acme/large-1, which is used as the current model. apply will not edit this call.`;
+      expect(run.messages("scanned_model_not_in_catalog").sort()).toEqual([
+        notInCatalog("enrich-keywords", "src/lib/enrich.ts:13", "enricher"),
+        notInCatalog("enrich-summary", "src/lib/enrich.ts:7", "enricher"),
+        notInCatalog("router", "src/lib/router.ts:15", "router"),
+      ]);
+      // The plan keeps the written key and adds the model the cases ran.
+      for (const family of textFamilies) {
+        const plan = run.plans.find(({ familyId }) => familyId === family)!;
+        const [step] = run.steps.filter((entry) => entry.family === family);
+        expect(step).toMatchObject({
+          stepId: plan.stepIds[0],
+          currentModel: family === "router" ? "router" : "enricher",
+          tracedModel: "acme/large-1",
+        });
+      }
+    });
+
+    it("apply refuses to edit a lookup key and writes nothing", async () => {
+      const { repo, storeRoot } = app;
+      // One refusal per file, before any diff: the key is never rewritten.
+      expect(await refusedDryRun(repo, "literal-key", storeRoot)).toEqual([
+        outsideCall("src/lib/enrich.ts", 13),
+        outsideCall("src/lib/router.ts", 15),
+      ]);
+    });
   });
 
   it("literal-key: keeps a lookup key absent when its cases ran two models", async () => {
