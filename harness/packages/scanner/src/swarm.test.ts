@@ -101,11 +101,16 @@ function checkRender(
   }
 }
 
-function forEachSeed(
+// Yields a real macrotask every few seeds, so the worker can answer the test runner during a
+// long run. A resolved promise would not let the event loop turn.
+async function forEachSeed(
   { first, last }: { first: number; last: number },
   check: (file: SwarmFile) => void,
-): void {
+): Promise<void> {
   for (let seed = first; seed <= last; seed += 1) {
+    if (seed % 50 === 0) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
     const file = generateSwarmFile(seed);
     try {
       check(file);
@@ -122,8 +127,8 @@ function forEachSeed(
 describe("scanner swarm", () => {
   it.each(batches)(
     "swarm: found call sites, stepIds and collapsed groups equal the oracle (seeds $first to $last)",
-    (batch) => {
-      forEachSeed(batch, (file) => {
+    async (batch) => {
+      await forEachSeed(batch, (file) => {
         checkRender(file, {});
       });
     },
@@ -131,8 +136,8 @@ describe("scanner swarm", () => {
 
   it.each(batches)(
     "swarm: blank lines and comments between statements keep every stepId (seeds $first to $last)",
-    (batch) => {
-      forEachSeed(batch, (file) => {
+    async (batch) => {
+      await forEachSeed(batch, (file) => {
         const base = checkRender(file, {});
         const edited = checkRender(file, { noise: file.seed * 7 + 1 });
         expect(edited.stepIds).toEqual(base.stepIds);
@@ -142,8 +147,8 @@ describe("scanner swarm", () => {
 
   it.each(batches)(
     "swarm: renaming lookup keys keeps every stepId and moves the literal key read as the model (seeds $first to $last)",
-    (batch) => {
-      forEachSeed(batch, (file) => {
+    async (batch) => {
+      await forEachSeed(batch, (file) => {
         const base = checkRender(file, {});
         const edited = checkRender(file, { renameKeys: true });
         expect(edited.stepIds).toEqual(base.stepIds);
@@ -156,8 +161,8 @@ describe("scanner swarm", () => {
   // keeps its stepIds.
   it.each(batches)(
     "swarm: stripping type arguments keeps the stepIds of every group it does not re-order (seeds $first to $last)",
-    (batch) => {
-      forEachSeed(batch, (file) => {
+    async (batch) => {
+      await forEachSeed(batch, (file) => {
         const base = checkRender(file, {});
         const edited = checkRender(file, { stripGenerics: true });
         const groups = new Map<string, RenderedFile["calls"]>();
@@ -187,8 +192,8 @@ describe("scanner swarm", () => {
 
   it.each(batches)(
     "swarm: identifyCandidates on one matcher's output agrees with the scan (seeds $first to $last)",
-    (batch) => {
-      forEachSeed(batch, (file) => {
+    async (batch) => {
+      await forEachSeed(batch, (file) => {
         const rendered = renderSwarmFile(file);
         const scanned = scanRendered(rendered);
         const masked = maskSource(rendered.source, PATH);

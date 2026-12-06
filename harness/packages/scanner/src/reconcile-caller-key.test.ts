@@ -7,43 +7,17 @@ import {
   bindCallerKeys,
   reconcile,
 } from "./index.js";
-import type { NormalizedStepInput } from "./types.js";
-
-interface TraceStep extends NormalizedStepInput {
-  readonly model: string;
-  readonly trajectoryId: string;
-  readonly stepIndex: number;
-  readonly family?: string;
-}
-
-function record(
-  stepId: string,
-  currentModel: string | null,
-  options: { traceKey?: string; fromCaller?: boolean } = {},
-): StepRecord {
-  return {
-    stepId,
-    callSite: { path: `src/${stepId}.ts`, line: 1, matcherSlug: "model-call" },
-    family: options.traceKey ?? "model-call",
-    replayMode: "single_shot",
-    prefixProvenance: "unknown",
-    riskTier: "normal",
-    capabilityRequirements: [],
-    evaluatorLadder: [],
-    currentModel,
-    ...(options.traceKey === undefined ? {} : { traceKey: options.traceKey }),
-    ...(options.fromCaller === true ? { traceKeyFromCaller: true } : {}),
-    observedCostUsd: 0,
-    downstreamStepIds: [],
-    candidates: [],
-    analysisHistory: [],
-    status: "pending",
-    contentHash: "hash",
-  };
-}
-
-const caller = (stepId: string, currentModel: string | null = null) =>
-  record(stepId, currentModel, { fromCaller: true });
+import {
+  boundIds,
+  caller,
+  checkArrangement,
+  exhaust,
+  record,
+  RECORD_OPTIONS,
+  yieldToEventLoop,
+  type RecordKind,
+  type TraceStep,
+} from "./test-support/caller-key-oracle.js";
 
 // One single-step trajectory per call, as reference cases are read.
 function steps(
@@ -57,18 +31,6 @@ function steps(
       ...(family === undefined ? {} : { family }),
     })),
   );
-}
-
-function boundIds(traceStep: {
-  status: string;
-  stepId?: string;
-  candidateStepIds?: readonly string[];
-}): readonly string[] {
-  return traceStep.status === "matched"
-    ? [traceStep.stepId!]
-    : traceStep.status === "ambiguous"
-      ? traceStep.candidateStepIds!
-      : [];
 }
 
 function run(normalizedSteps: TraceStep[], records: StepRecord[]) {
@@ -358,370 +320,25 @@ describe("caller-key reconcile pass", () => {
   });
 });
 
-// The exhaustive domain: up to three records, each a literal key `k`, a caller site or a plain
-// call, with model null or `m`; families from {k, f1, f2} with one or two steps each, plus
-// possibly one step without a family, every step running `m` or `n`; steps in single-step
-// trajectories or packed into trajectories as long as the record list, so the position join is
-// reached too.
-type RecordKind = "literal" | "caller" | "plain";
-const RECORD_OPTIONS = (["literal", "caller", "plain"] as const).flatMap(
-  (kind) => [null, "m"].map((model) => ({ kind, model })),
-);
-const FAMILIES = ["k", "f1", "f2"] as const;
-
-function recordsFor(
-  options: readonly { kind: RecordKind; model: string | null }[],
-): StepRecord[] {
-  return options.map(({ kind, model }, index) =>
-    record(`r${index}`, model, {
-      ...(kind === "literal" ? { traceKey: "k" } : {}),
-      fromCaller: kind === "caller",
-    }),
-  );
-}
-
-type StepConfiguration = { family: string | undefined; model: string }[];
-
-function stepConfigurations(): StepConfiguration[] {
-  const configurations: StepConfiguration[] = [[]];
-  for (const family of [...FAMILIES, undefined]) {
-    const next: StepConfiguration[] = [];
-    for (const configuration of configurations) {
-      next.push(configuration);
-      for (const models of family === undefined
-        ? [["m"], ["n"]]
-        : [["m"], ["n"], ["m", "m"], ["m", "n"], ["n", "m"], ["n", "n"]]) {
-        next.push([
-          ...configuration,
-          ...models.map((model) => ({ family, model })),
-        ]);
-      }
-    }
-    configurations.splice(0, configurations.length, ...next);
-  }
-  return configurations.filter((configuration) => configuration.length > 0);
-}
-
-function layouts(
-  configuration: StepConfiguration,
-  recordCount: number,
-): TraceStep[][] {
-  const solo = configuration.map(({ family, model }, index) => ({
-    ...(family === undefined ? {} : { family }),
-    model,
-    trajectoryId: `t${index}`,
-    stepIndex: 0,
-  }));
-  const packed = configuration.map(({ family, model }, index) => ({
-    ...(family === undefined ? {} : { family }),
-    model,
-    trajectoryId: `t${Math.floor(index / recordCount)}`,
-    stepIndex: index % recordCount,
-  }));
-  return recordCount === 1 ? [solo] : [solo, packed];
-}
-
-function checkArrangement(
-  records: StepRecord[],
-  trace: TraceStep[],
-  label: string,
-) {
-  const failures: string[] = [];
-  const fail = (message: string) => failures.push(`${label}: ${message}`);
-  const base = reconcile(trace, records);
-  const result = bindCallerKeys(trace, records, base);
-  const again = bindCallerKeys(trace, records, reconcile(trace, records));
-
-  // The oracle: own sites as planning counts them, written apart from the pass.
-  const keyed = new Set(
-    records
-      .filter(({ traceKey }) => traceKey !== undefined)
-      .map(({ stepId }) => stepId),
-  );
-  const literalKeys = new Set(
-    records.flatMap(({ traceKey }) => traceKey ?? []),
-  );
-  const ownSiteCount = new Map<string, number>();
-  for (const { stepId } of records) {
-    if (keyed.has(stepId)) continue;
-    const reaching = new Set(
-      base.traceSteps
-        .filter(
-          (traceStep) =>
-            traceStep.status === "matched" && traceStep.stepId === stepId,
-        )
-        .map(({ normalizedStep }) => normalizedStep.family ?? "unclassified"),
-    );
-    if (reaching.size === 1) {
-      const [family] = reaching;
-      ownSiteCount.set(family!, (ownSiteCount.get(family!) ?? 0) + 1);
-    }
-  }
-  const eligible = (family: string | undefined) =>
-    family !== undefined &&
-    !literalKeys.has(family) &&
-    (ownSiteCount.get(family) ?? 0) < 2;
-
-  const scannedIds = new Set(records.map(({ stepId }) => stepId));
-  const callerIds = new Set(
-    records
-      .filter(({ traceKeyFromCaller }) => traceKeyFromCaller)
-      .map(({ stepId }) => stepId),
-  );
-  // A caller site is protected when a step of a family left alone, or a step without a family,
-  // is matched to it.
-  const protectedIds = new Set(
-    base.traceSteps.flatMap((traceStep) =>
-      traceStep.status === "matched" &&
-      callerIds.has(traceStep.stepId!) &&
-      (traceStep.normalizedStep.family === undefined ||
-        (ownSiteCount.get(traceStep.normalizedStep.family) ?? 0) >= 2)
-        ? [traceStep.stepId!]
-        : [],
-    ),
-  );
-  for (const stepId of callerIds) {
-    if (protectedIds.has(stepId)) continue;
-    if (
-      result.traceSteps.some(
-        (traceStep) =>
-          traceStep.status === "matched" && traceStep.stepId === stepId,
-      )
-    ) {
-      fail(`a step stays matched to the open caller site ${stepId}`);
-    }
-  }
-  const derivedFamily = new Map(
-    result.records.map(({ stepId, family }) => [stepId, family]),
-  );
-  const derivedFamilies = new Set(result.records.map(({ family }) => family));
-  if (derivedFamily.size !== result.records.length) fail("derived ids repeat");
-  if (JSON.stringify(again.records) !== JSON.stringify(result.records)) {
-    fail("derived records differ between runs");
-  }
-  for (const derived of result.records) {
-    if (scannedIds.has(derived.stepId))
-      fail(`derived id ${derived.stepId} is a scanned id`);
-    if (!callerIds.has(derived.callerKeyOf!))
-      fail(`derived on ${derived.callerKeyOf}`);
-    if (protectedIds.has(derived.callerKeyOf!))
-      fail(`derived on the protected site ${derived.callerKeyOf}`);
-    if (!eligible(derived.family)) fail(`derived for ${derived.family}`);
-    if (derived.traceKey !== derived.family) fail("derived traceKey");
-    if ("traceKeyFromCaller" in derived)
-      fail("derived keeps traceKeyFromCaller");
-  }
-  if (result.traceSteps.length !== base.traceSteps.length)
-    fail("trace step count");
-  for (const [index, traceStep] of result.traceSteps.entries()) {
-    const before = base.traceSteps[index]!;
-    const family = traceStep.normalizedStep.family;
-    const ids = boundIds(traceStep);
-    if (traceStep.normalizedStep !== before.normalizedStep)
-      fail("trace step order");
-    const derivedIds = ids.filter((stepId) => derivedFamily.has(stepId));
-    if (derivedIds.length > 0 && derivedIds.length !== ids.length) {
-      fail(`step ${index} bound to derived and scanned records`);
-    }
-    if (traceStep === before) continue;
-    // A family left alone, a literal key family and a step without a family keep the base.
-    if (!eligible(family)) fail(`step ${index} of ${family} rebound`);
-    if (boundIds(before).some((stepId) => protectedIds.has(stepId))) {
-      fail(`step ${index} rebound off a protected site`);
-    }
-    if (traceStep.via !== "caller_key")
-      fail(`step ${index} via ${traceStep.via}`);
-    if (
-      ids.length === 0 ||
-      ids.some((stepId) => derivedFamily.get(stepId) !== family)
-    ) {
-      fail(`step ${index} bound outside its family`);
-    }
-  }
-  for (const family of new Set(result.records.map(({ family }) => family))) {
-    if (
-      !result.traceSteps.some(
-        (traceStep, index) =>
-          traceStep.normalizedStep.family === family &&
-          traceStep !== base.traceSteps[index],
-      )
-    ) {
-      fail(`derived records for ${family} without a rebound step`);
-    }
-    for (const [index, before] of base.traceSteps.entries()) {
-      if (
-        before.normalizedStep.family === family &&
-        before.status === "unmatched" &&
-        boundIds(result.traceSteps[index]!).length === 0
-      ) {
-        fail(`unmatched step ${index} of ${family} not rebound`);
-      }
-    }
-  }
-  // The rule exactly, per eligible family: its sites are the open caller sites its steps reach,
-  // or every open caller site when they reach no record; a step moves when every record it is
-  // bound to is one of those sites; derived records exist only when some step moves.
-  const openIds = records
-    .map(({ stepId }) => stepId)
-    .filter((stepId) => callerIds.has(stepId) && !protectedIds.has(stepId));
-  for (const family of new Set(trace.flatMap(({ family }) => family ?? []))) {
-    if (!eligible(family)) continue;
-    const own = base.traceSteps.filter(
-      ({ normalizedStep }) => normalizedStep.family === family,
-    );
-    const reached = new Set(own.flatMap((traceStep) => boundIds(traceStep)));
-    const sites =
-      reached.size === 0
-        ? openIds
-        : openIds.filter((stepId) => reached.has(stepId));
-    const moves = (traceStep: (typeof own)[number]) =>
-      sites.length > 0 &&
-      boundIds(traceStep).every((stepId) => sites.includes(stepId));
-    const expected = own.some(moves) ? sites : [];
-    const actual = result.records
-      .filter((derived) => derived.family === family)
-      .map(({ callerKeyOf }) => callerKeyOf);
-    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
-      fail(
-        `${family} derived on ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`,
-      );
-    }
-    for (const traceStep of own) {
-      const index = base.traceSteps.indexOf(traceStep);
-      const rebound = result.traceSteps[index] !== traceStep;
-      if (rebound !== (expected.length > 0 && moves(traceStep))) {
-        fail(`step ${index} of ${family} rebound: ${rebound}`);
-      }
-    }
-  }
-  // Whether a family left alone protects a caller site that an eligible family reaches.
-  const leftAloneProtects = base.traceSteps.some(
-    (traceStep) =>
-      traceStep.status === "matched" &&
-      protectedIds.has(traceStep.stepId!) &&
-      traceStep.normalizedStep.family !== undefined &&
-      !eligible(traceStep.normalizedStep.family) &&
-      base.traceSteps.some(
-        (other) =>
-          eligible(other.normalizedStep.family) &&
-          boundIds(other).includes(traceStep.stepId!),
-      ),
-  );
-  return {
-    failures,
-    leftAloneProtects,
-    reach: {
-      derived: result.records.length > 0,
-      leftAloneProtects,
-      noFamilyProtects: base.traceSteps.some(
-        (traceStep) =>
-          traceStep.status === "matched" &&
-          protectedIds.has(traceStep.stepId!) &&
-          traceStep.normalizedStep.family === undefined &&
-          base.traceSteps.some(
-            (other) =>
-              eligible(other.normalizedStep.family) &&
-              boundIds(other).includes(traceStep.stepId!),
-          ),
-      ),
-      oneOwnSiteRebound: result.records.some(
-        ({ family }) => ownSiteCount.get(family) === 1,
-      ),
-      ambiguousRebind: result.traceSteps.some(
-        (traceStep, index) =>
-          traceStep !== base.traceSteps[index] &&
-          traceStep.status === "ambiguous",
-      ),
-      derivedFamilyKeepsScanned: result.traceSteps.some(
-        (traceStep, index) =>
-          traceStep === base.traceSteps[index] &&
-          derivedFamilies.has(traceStep.normalizedStep.family!) &&
-          boundIds(traceStep).length > 0,
-      ),
-      nothingMoved: [...new Set(trace.flatMap(({ family }) => family ?? []))]
-        .filter((family) => eligible(family) && !derivedFamilies.has(family))
-        .some((family) =>
-          base.traceSteps.some(
-            (traceStep) =>
-              traceStep.normalizedStep.family === family &&
-              boundIds(traceStep).some(
-                (stepId) => callerIds.has(stepId) && !protectedIds.has(stepId),
-              ),
-          ),
-        ),
-      unmatchedSentToOpenSites: [...derivedFamilies].some((family) =>
-        base.traceSteps
-          .filter(({ normalizedStep }) => normalizedStep.family === family)
-          .every(({ status }) => status === "unmatched"),
-      ),
-      positionJoin: base.traceSteps.some(
-        ({ via }) => via === "trajectory_position",
-      ),
-    },
-  };
-}
-
-function exhaust(
-  arrangements: readonly (readonly {
-    kind: RecordKind;
-    model: string | null;
-  }[])[],
-): { cases: number; rebound: number; failures: string[] } {
-  const configurations = stepConfigurations();
-  let cases = 0;
-  let rebound = 0;
-  const failures: string[] = [];
-  for (const arrangement of arrangements) {
-    const records = recordsFor(arrangement);
-    for (const configuration of configurations) {
-      for (const trace of layouts(configuration, records.length)) {
-        cases += 1;
-        const label = `${JSON.stringify(arrangement)} ${JSON.stringify(trace)}`;
-        const found = checkArrangement(records, trace, label).failures;
-        failures.push(...found.slice(0, 1));
-        if (failures.length > 5) return { cases, rebound, failures };
-        if (
-          bindCallerKeys(trace, records, reconcile(trace, records)).records
-            .length > 0
-        ) {
-          rebound += 1;
-        }
-      }
-    }
-  }
-  return { cases, rebound, failures };
-}
-
 describe("caller-key reconcile pass, exhaustive", () => {
-  it("exhaustive: one or two records", () => {
+  it("exhaustive: one or two records", async () => {
     const arrangements = [
       ...RECORD_OPTIONS.map((option) => [option]),
       ...RECORD_OPTIONS.flatMap((first) =>
         RECORD_OPTIONS.map((second) => [first, second]),
       ),
     ];
-    const { cases, rebound, failures } = exhaust(arrangements);
+    const { cases, rebound, failures } = await exhaust(arrangements);
     expect(failures).toEqual([]);
     expect(cases).toBe(6 * 1028 + 36 * 1028 * 2);
     expect(rebound).toBeGreaterThan(0);
   });
 
-  for (const first of RECORD_OPTIONS) {
-    it(`exhaustive: three records, the first ${first.kind} with model ${first.model}`, () => {
-      const arrangements = RECORD_OPTIONS.flatMap((second) =>
-        RECORD_OPTIONS.map((third) => [first, second, third]),
-      );
-      const { cases, failures } = exhaust(arrangements);
-      expect(failures).toEqual([]);
-      expect(cases).toBe(36 * 1028 * 2);
-    });
-  }
-
   // The domain above cannot give a family two call sites of its own and a caller site too, so
   // this one does: plain sites with models `a` and `b`, one or two caller sites with model `c`,
   // `d` or null, and families f1 and f2 that each run any subset of {a, b, c, d, z}, one step per
   // model.
-  it("exhaustive: a family with two call sites of its own on a caller site", () => {
+  it("exhaustive: a family with two call sites of its own on a caller site", async () => {
     const callerSets: (string | null)[][] = [
       ["c"],
       [null],
@@ -754,7 +371,9 @@ describe("caller-key reconcile pass, exhaustive", () => {
             stepIndex: 0,
           }));
           cases += 1;
-          const label = `${JSON.stringify(callers)} ${JSON.stringify(trace)}`;
+          if (cases % 2000 === 0) await yieldToEventLoop();
+          const label = () =>
+            `${JSON.stringify(callers)} ${JSON.stringify(trace)}`;
           const found = checkArrangement(records, trace, label);
           failures.push(...found.failures.slice(0, 1));
           if (found.leftAloneProtects) protects += 1;
@@ -924,23 +543,27 @@ function swarmCheck(seed: number) {
   return checkArrangement(
     records,
     trace,
-    `swarm seed ${seed}: ${JSON.stringify(
-      records.map(({ stepId, currentModel, traceKey, traceKeyFromCaller }) => ({
-        stepId,
-        currentModel,
-        traceKey,
-        traceKeyFromCaller,
-      })),
-    )} ${JSON.stringify(trace)}`,
+    () =>
+      `swarm seed ${seed}: ${JSON.stringify(
+        records.map(
+          ({ stepId, currentModel, traceKey, traceKeyFromCaller }) => ({
+            stepId,
+            currentModel,
+            traceKey,
+            traceKeyFromCaller,
+          }),
+        ),
+      )} ${JSON.stringify(trace)}`,
   );
 }
 
 describe("caller-key reconcile pass, swarm", () => {
   it.each(swarmBatches)(
     "swarm: random arrangements keep the exhaustive oracle (seeds $first to $last)",
-    ({ first, last }) => {
+    async ({ first, last }) => {
       const failures: string[] = [];
       for (let seed = first; seed <= last && failures.length < 5; seed += 1) {
+        if (seed % 100 === 0) await yieldToEventLoop();
         failures.push(...swarmCheck(seed).failures.slice(0, 1));
       }
       expect(failures).toEqual([]);
@@ -950,10 +573,11 @@ describe("caller-key reconcile pass, swarm", () => {
   // Guards against a generator that stops producing the cases the oracle is about. A family
   // left alone that protects a caller site comes up in about one seed in two hundred, so this
   // counts over more seeds than the default run checks; each seed takes well under a millisecond.
-  it("swarm: the first 1000 seeds reach every outcome", () => {
+  it("swarm: the first 1000 seeds reach every outcome", async () => {
     const reached: Record<string, number> = {};
     const failures: string[] = [];
     for (let seed = 1; seed <= 1000; seed += 1) {
+      if (seed % 100 === 0) await yieldToEventLoop();
       const checked = swarmCheck(seed);
       failures.push(...checked.failures.slice(0, 1));
       for (const [outcome, hit] of Object.entries(checked.reach)) {
