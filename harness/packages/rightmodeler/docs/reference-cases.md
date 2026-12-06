@@ -94,7 +94,7 @@ Family router: the model written at src/lib/router.ts:15 (router) is not in the 
 
 ## A helper that makes every model call
 
-An AI SDK call that takes its functionId from its caller serves every traced family that no literal functionId claims. It takes its functionId from the caller when the value is a variable or a property (`telemetry: { functionId: options.name }`), the shorthand `{ functionId }`, or a template literal with a substitution, under `telemetry` or `experimental_telemetry`. Each such family gets a step of its own at that call, is replayed there on its own cases and gets its own verdict. A family whose cases matched no call site in the code is given that call too. `scan` still lists the call once.
+An AI SDK call that takes its functionId from its caller serves every traced family that no literal functionId claims and whose cases reach that call or no call site at all. It takes its functionId from the caller when the value is a variable or a property (`telemetry: { functionId: options.name }`), the shorthand `{ functionId }`, or a template literal with a substitution, under `telemetry` or `experimental_telemetry`. Each such family gets a step of its own at that call, is replayed there on its own cases and gets its own verdict. A family whose cases matched no call site in the code is given that call too. `scan` still lists the call once.
 
 Planning warns with `caller_key_binding`, once per such call, when the shortlist stage runs:
 
@@ -104,17 +104,17 @@ src/lib/llm.ts:12 takes its functionId from the caller. Families enrich-keywords
 
 The report adds the section `Call sites that take their functionId from the caller`, with each call and its families, and each `estimate` entry for such a step names its `family` and `binding: caller_key`. A family that abstains at planning has no step on the call and is named in neither place.
 
-`apply` never edits such a call, because a model change there applies to every family it serves. When the call writes the model itself, as in `model: gateway("acme/large-1")`, it refuses with `shared_call_site`:
+`apply` never edits such a call, because a model change there applies to every family it serves. When the call writes the model itself as a literal, as in `model: gateway("acme/large-1")`, it refuses with `shared_call_site`:
 
 ```text
 The call site src/lib/llm.ts:11 takes its functionId from the caller and serves 3 traced families (enrich-keywords, enrich-summary, router), so a model change there applies to all of them. rightmodeler does not edit it. Change the model there yourself when every family's verdict supports it, or give each family its own call.
 ```
 
-When the model comes from the caller too, as in `model: gateway(options.model)`, it refuses once for the call with `model_outside_call` (`The model for src/lib/llm.ts:12 is set outside the call (a lookup table, a helper or a variable), so rightmodeler cannot edit it. Change the model identifier where it is defined.`). Change the model where each caller sets it.
+Otherwise, for example when the model comes from the caller too (`model: gateway(options.model)`) or from a table, it refuses once for the call with `model_outside_call` (`The model for src/lib/llm.ts:12 is set outside the call (a lookup table, a helper or a variable), so rightmodeler cannot edit it. Change the model identifier where it is defined.`). Change the model where it is set.
 
 Limits:
 
-- When the app has two such calls and a family's cases reach both, the family is planned on both. Like a family on two call sites that share a literal functionId, it then needs confirmation and ends `recommend (unconfirmed)` with the blocker `Missing --modeb-config for cascade confirmation.` With `--modeb-config` no family gets a step at such a call, because a step map names scanned call sites only, so the families keep the outcome they would have without the helper, usually `ambiguous_call_site_binding`.
+- When the app has two such calls and a family's cases reach both, the family is planned on both. Like a family on two call sites that share a literal functionId, it then needs confirmation and ends `recommend (unconfirmed)` with the blocker `Missing --modeb-config for cascade confirmation.` With `--modeb-config` no family gets a step of its own at such a call, because a step map names scanned call sites only.
 - A family that shares the call with a family that has two or more call sites of its own, or with cases that have no `name`, keeps the outcome it would have without the helper, usually `ambiguous_call_site_binding`. Give every call through the helper a functionId, and every case a `name`.
 - A functionId that starts with a literal, such as `"task-" + name`, is read as that literal (`task-`), so the call is not one that takes its functionId from its caller. Pass the whole functionId as one value.
 - A telemetry object held in a variable (`telemetry: options`) and a template literal without a substitution are not read.

@@ -73,8 +73,8 @@ The exported `ABSTAIN_REASONS` values are:
   caller (a helper that passes it on) gives each traced family a step of its own there. Such a
   family still lands here when it shares that call site with a family that has two or more call
   sites of its own, or with traced cases that have no family: give every call through the helper a
-  `functionId`, and every reference case a `name`. It also lands here under `--modeb-config`,
-  whose step map names scanned call sites only. A `functionId` that starts with a literal
+  `functionId`, and every reference case a `name`. Under `--modeb-config` no family gets such a
+  step, because the step map names scanned call sites only. A `functionId` that starts with a literal
   (`"task-" + name`) is read as that literal; pass the whole `functionId` as one value.
 - `unmatched_call_site_binding`: no scanned call site matches the family's traces (no call site
   pins the traced model and none carries its trace key), or its cases come from a published corpus
