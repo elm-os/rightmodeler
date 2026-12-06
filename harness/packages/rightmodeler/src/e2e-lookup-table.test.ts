@@ -211,4 +211,46 @@ describe("lookup-table app on reference cases", () => {
     expect(report).not.toContain("take their functionId from the caller");
     expect(await allFileText(storeRoot)).not.toContain(secret);
   });
+
+  it("estimate names no family or binding on a step a literal functionId binds", async () => {
+    const { repo } = await lookupTableFixtureCopy("lookup-table-estimate");
+    const stub = await startStub();
+    const apiKeyEnv = "RIGHTMODELER_LOOKUP_TABLE_API_KEY";
+    let result;
+    try {
+      result = await runCli(
+        [
+          "estimate",
+          "--traces",
+          casesPath,
+          "--base-url",
+          `http://127.0.0.1:${stub.port}/v1`,
+          "--api-key-env",
+          apiKeyEnv,
+          "--candidate",
+          "acme/small-1",
+          "--output",
+          "json",
+          "--repo",
+          repo,
+        ],
+        { env: { [apiKeyEnv]: secret } },
+      );
+    } finally {
+      await stub.close();
+    }
+
+    expect(result.code, result.stderr).toBe(0);
+    const shortlist = (
+      JSON.parse(result.stdout) as { shortlist: Record<string, unknown>[] }
+    ).shortlist;
+    expect(shortlist).toHaveLength(textFamilies.length);
+    for (const entry of shortlist) {
+      expect(Object.keys(entry)).toEqual([
+        "stepId",
+        "candidateIds",
+        "droppedByReleaseWindow",
+      ]);
+    }
+  });
 });
