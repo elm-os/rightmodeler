@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { computeCallerKeyStepId } from "@rightmodeler/core";
 import { createMatcherRegistry, scan } from "@rightmodeler/scanner";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -706,6 +707,84 @@ describe("buildSwapDiff", () => {
       }),
     ).toEqual([{ path: "src/wrong-scope.ts", reason: "stale_location" }]);
   });
+
+  // Exhaustive over how a helper that takes its functionId from the caller can write its
+  // model: only a model the swap could edit there is a shared call site, and no derived
+  // step ever gets a diff.
+  for (const [label, header, model, failure] of [
+    ["a literal", "", '"acme/large-1"', "shared_call_site"],
+    [
+      "a literal in a wrapper",
+      "",
+      'gateway("acme/large-1")',
+      "shared_call_site",
+    ],
+    [
+      "a constant in the file",
+      'const HELPER_MODEL = "acme/large-1";',
+      "HELPER_MODEL",
+      "shared_call_site",
+    ],
+    ["another literal", "", '"acme/max-1"', "model_outside_call"],
+    ["a parameter", "", "chosenModel", "model_outside_call"],
+    ["a wrapped parameter", "", "gateway(options.model)", "model_outside_call"],
+    ["a lookup key", "", "modelFor(layer)", "model_outside_call"],
+  ] as const) {
+    it(`never edits a derived step on a helper whose model is ${label}`, async () => {
+      const root = await copyFixture();
+      const path = "src/helper.ts";
+      const source = [
+        'import { gateway, generateText } from "ai";',
+        header,
+        "export async function callModel(prompt: string, name: string, layer: string, chosenModel: string, options: { model: string }) {",
+        `  return generateText({ model: ${model}, prompt, telemetry: { functionId: name } });`,
+        "}",
+        "",
+      ].join("\n");
+      await writeFile(join(root, path), source);
+      const scanned = scan(root, createMatcherRegistry(), "project").filter(
+        ({ callSite }) => callSite.path === path,
+      );
+      expect(scanned).toHaveLength(1);
+      const helper = scanned[0]!;
+      expect(helper.traceKeyFromCaller).toBe(true);
+      const families = ["enrich-summary", "router"];
+      const swaps = families.map((family) => {
+        const { traceKeyFromCaller: _, ...copy } = helper;
+        return {
+          stepRecord: {
+            ...copy,
+            stepId: computeCallerKeyStepId(helper.stepId, family),
+            traceKey: family,
+            family,
+            callerKeyOf: helper.stepId,
+            // Reconcile fills the model from the traces when the call does not name it.
+            currentModel: helper.currentModel ?? "acme/large-1",
+          },
+          fromModel: "acme/large-1",
+          toModel: "acme/small-1",
+          callerSite: { stepRecord: helper, families },
+        };
+      });
+
+      expect(
+        buildSwapDiff({ repoDir: root, projectId: "project", swaps }),
+      ).toEqual([
+        failure === "shared_call_site"
+          ? { path, reason: failure, line: 4, families }
+          : { path, reason: failure, line: 4 },
+      ]);
+      // Without the helper, a derived step finds no call of its own.
+      expect(
+        buildSwapDiff({
+          repoDir: root,
+          projectId: "project",
+          swaps: swaps.map(({ callerSite: _, ...swap }) => swap),
+        }),
+      ).toEqual([{ path, reason: "stale_location" }]);
+      expect(await readFile(join(root, path), "utf8")).toBe(source);
+    });
+  }
 
   it.each([
     ['let activeModel = "acme/large-1";', { reason: "stale_location" }],

@@ -1754,8 +1754,11 @@ async function recoverApprovedSwapSet(
   const mappings = new Map<string, ApprovedSwap[]>();
   for (const scanOutput of scans) {
     const scanStepIds = new Set(scanOutput.records.map(({ stepId }) => stepId));
+    // A derived record belongs to the scan that holds its helper.
     for (const reconciliation of reconciliations.filter(({ records }) =>
-      records.every(({ stepId }) => scanStepIds.has(stepId)),
+      records.every(({ stepId, callerKeyOf }) =>
+        scanStepIds.has(callerKeyOf ?? stepId),
+      ),
     )) {
       const records = new Map(
         reconciliation.records.map((record) => [record.stepId, record]),
@@ -2046,6 +2049,15 @@ async function prepareApply(context: PipelineContext): Promise<{
     })),
     owners: ownerResolutions,
   });
+  // Trimming by position can leave the helper's own record out of the reconcile
+  // artifact, so it comes from the scan.
+  const callerSite = (stepId: string) => ({
+    stepRecord: scanOutput.records.find((record) => record.stepId === stepId)!,
+    families: records
+      .filter(({ callerKeyOf }) => callerKeyOf === stepId)
+      .map(({ family }) => family)
+      .sort(compareText),
+  });
   const verdicts: ApplyVerdict[] = families.map((family) => {
     const familyRecords = plan.steps
       .filter(({ family: familyId }) => familyId === family.familyId)
@@ -2063,6 +2075,9 @@ async function prepareApply(context: PipelineContext): Promise<{
             stepRecord,
             fromModel: stepRecord.currentModel!,
             toModel: candidate,
+            ...(stepRecord.callerKeyOf === undefined
+              ? {}
+              : { callerSite: callerSite(stepRecord.callerKeyOf) }),
           }));
     const radius = radii.find(({ familyId }) => familyId === family.familyId);
     if (radius === undefined) {

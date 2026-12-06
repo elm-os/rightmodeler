@@ -40766,12 +40766,30 @@ function buildSwapDiff({
     let stale = false;
     let failure2;
     for (const swap of fileSwaps) {
-      const fresh = freshCandidate(before, path, swap.stepRecord, projectId3);
+      const fresh = freshCandidate(
+        before,
+        path,
+        swap.callerSite?.stepRecord ?? swap.stepRecord,
+        projectId3
+      );
       if (fresh === null) {
         stale = true;
         break;
       }
       const { candidate, calls } = fresh;
+      if (swap.callerSite !== void 0) {
+        const located = locateReplacement(before, candidate, {
+          ...swap,
+          stepRecord: swap.callerSite.stepRecord
+        });
+        failure2 = located !== null && located !== "model_outside_call" ? {
+          path,
+          reason: "shared_call_site",
+          line: candidate.line,
+          families: swap.callerSite.families
+        } : { path, reason: "model_outside_call", line: candidate.line };
+        break;
+      }
       if (calls > 1) {
         failure2 = {
           path,
@@ -42103,6 +42121,16 @@ async function applySwaps({
         code: failure2.reason,
         message: `The model for ${failure2.path}:${failure2.line} is set outside the call (a lookup table, a helper or a variable), so rightmodeler cannot edit it. Change the model identifier where it is defined.`,
         detail: { path: failure2.path, line: failure2.line }
+      });
+    } else if (failure2.reason === "shared_call_site") {
+      reasons.push({
+        code: failure2.reason,
+        message: `The call site ${failure2.path}:${failure2.line} takes its functionId from the caller and serves ${failure2.families.length} traced families (${failure2.families.join(", ")}), so a model change there applies to all of them. rightmodeler does not edit it. Change the model there yourself when every family's verdict supports it, or give each family its own call.`,
+        detail: {
+          path: failure2.path,
+          line: failure2.line,
+          families: [...failure2.families]
+        }
       });
     } else if (failure2.reason === "ambiguous_call_site") {
       reasons.push({
@@ -47825,7 +47853,9 @@ async function recoverApprovedSwapSet(context2, event) {
   for (const scanOutput of scans) {
     const scanStepIds = new Set(scanOutput.records.map(({ stepId }) => stepId));
     for (const reconciliation of reconciliations.filter(
-      ({ records }) => records.every(({ stepId }) => scanStepIds.has(stepId))
+      ({ records }) => records.every(
+        ({ stepId, callerKeyOf }) => scanStepIds.has(callerKeyOf ?? stepId)
+      )
     )) {
       const records = new Map(
         reconciliation.records.map((record2) => [record2.stepId, record2])
@@ -48037,13 +48067,18 @@ async function prepareApply(context2) {
     })),
     owners: ownerResolutions
   });
+  const callerSite = (stepId) => ({
+    stepRecord: scanOutput.records.find((record2) => record2.stepId === stepId),
+    families: records.filter(({ callerKeyOf }) => callerKeyOf === stepId).map(({ family }) => family).sort(compareText)
+  });
   const verdicts = families.map((family) => {
     const familyRecords = plan.steps.filter(({ family: familyId }) => familyId === family.familyId).map(({ stepId }) => records.find((record2) => record2.stepId === stepId)).filter((record2) => record2 !== void 0);
     const candidate = family.selection.status === "selected" ? family.selection.selectedCandidateId : void 0;
     const swaps = candidate === void 0 || familyRecords.some(({ currentModel }) => currentModel === null) ? [] : familyRecords.map((stepRecord) => ({
       stepRecord,
       fromModel: stepRecord.currentModel,
-      toModel: candidate
+      toModel: candidate,
+      ...stepRecord.callerKeyOf === void 0 ? {} : { callerSite: callerSite(stepRecord.callerKeyOf) }
     }));
     const radius = radii.find(({ familyId }) => familyId === family.familyId);
     if (radius === void 0) {

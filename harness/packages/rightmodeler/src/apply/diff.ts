@@ -15,6 +15,12 @@ export interface SwapRequest {
   readonly stepRecord: StepRecord;
   readonly fromModel: string;
   readonly toModel: string;
+  // For a derived step: the scanned call that takes its functionId from the caller, and
+  // every traced family with a step derived from it.
+  readonly callerSite?: {
+    readonly stepRecord: StepRecord;
+    readonly families: readonly string[];
+  };
 }
 
 export interface SwapDiffHunk {
@@ -40,6 +46,12 @@ export type SwapDiffFailure =
       readonly path: string;
       readonly reason: "model_outside_call";
       readonly line: number;
+    }
+  | {
+      readonly path: string;
+      readonly reason: "shared_call_site";
+      readonly line: number;
+      readonly families: readonly string[];
     }
   | {
       readonly path: string;
@@ -508,12 +520,35 @@ export function buildSwapDiff({
     let stale = false;
     let failure: SwapDiffFailure | undefined;
     for (const swap of fileSwaps) {
-      const fresh = freshCandidate(before, path, swap.stepRecord, projectId);
+      const fresh = freshCandidate(
+        before,
+        path,
+        swap.callerSite?.stepRecord ?? swap.stepRecord,
+        projectId,
+      );
       if (fresh === null) {
         stale = true;
         break;
       }
       const { candidate, calls } = fresh;
+      // A derived step is one family at a call that serves every family whose functionId
+      // reaches it, so the swap is never written there.
+      if (swap.callerSite !== undefined) {
+        const located = locateReplacement(before, candidate, {
+          ...swap,
+          stepRecord: swap.callerSite.stepRecord,
+        });
+        failure =
+          located !== null && located !== "model_outside_call"
+            ? {
+                path,
+                reason: "shared_call_site",
+                line: candidate.line,
+                families: swap.callerSite.families,
+              }
+            : { path, reason: "model_outside_call", line: candidate.line };
+        break;
+      }
       // A call site that stands for several identical calls cannot take the swap on one
       // of them without leaving the others on the old model.
       if (calls > 1) {
