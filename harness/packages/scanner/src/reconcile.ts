@@ -360,7 +360,9 @@ const UNCLASSIFIED_FAMILY = "unclassified";
 /**
  * Gives a traced family a step of its own at each call site that takes its functionId from the
  * caller, when no literal functionId names the family and it has fewer than two call sites of its
- * own. `normalizedSteps` holds every trace step; `base` is `reconcile()` over some of the same
+ * own. Only caller sites that no family left alone and no step without a family is matched to
+ * count, and a family gets derived records only when at least one of its steps is rebound onto
+ * them. `normalizedSteps` holds every trace step; `base` is `reconcile()` over some of the same
  * step objects and is never changed for a family this pass leaves alone.
  */
 export function bindCallerKeys<T extends NormalizedStepInput>(
@@ -414,6 +416,25 @@ export function bindCallerKeys<T extends NormalizedStepInput>(
     }
   }
 
+  // A caller site that a family left alone or a step without a family is matched to is
+  // protected: it gets no derived record and keeps every binding, or planning would stop
+  // seeing it shared and that family would gain it.
+  const leftAlone = (family: string | undefined) =>
+    family === undefined ||
+    family === UNCLASSIFIED_FAMILY ||
+    (ownSites.get(family) ?? 0) >= 2;
+  const protectedSites = new Set(
+    base.traceSteps.flatMap((traceStep) =>
+      traceStep.status === "matched" &&
+      leftAlone(traceStep.normalizedStep.family)
+        ? [traceStep.stepId!]
+        : [],
+    ),
+  );
+  const openSites = callerSites.filter(
+    ({ stepId }) => !protectedSites.has(stepId),
+  );
+
   const stepsByFamily = new Map<string, { step: T; traceIndex: number }[]>();
   for (const [index, step] of normalizedSteps.entries()) {
     if (
@@ -437,10 +458,15 @@ export function bindCallerKeys<T extends NormalizedStepInput>(
     const reached = new Set(steps.flatMap(({ step }) => reachedStepIds(step)));
     const sites =
       reached.size === 0
-        ? callerSites
-        : callerSites.filter(({ stepId }) => reached.has(stepId));
+        ? openSites
+        : openSites.filter(({ stepId }) => reached.has(stepId));
     if (sites.length === 0) continue;
     const siteIds = new Set(sites.map(({ stepId }) => stepId));
+    const moved = steps.filter(({ step }) =>
+      reachedStepIds(step).every((stepId) => siteIds.has(stepId)),
+    );
+    // Without a rebound step the family stays exactly as reconcile() left it.
+    if (moved.length === 0) continue;
     const derived = sites.map((site): StepRecord => {
       const { traceKeyFromCaller: _fromCaller, ...scanned } = site;
       return {
@@ -452,19 +478,17 @@ export function bindCallerKeys<T extends NormalizedStepInput>(
       };
     });
     records.push(...derived);
-    for (const { step, traceIndex } of steps) {
-      if (reachedStepIds(step).every((stepId) => siteIds.has(stepId))) {
-        rebound.set(
+    for (const { step, traceIndex } of moved) {
+      rebound.set(
+        step,
+        joinCandidates(
           step,
-          joinCandidates(
-            step,
-            traceIndex,
-            derived,
-            AMBIGUOUS_TRACE_KEY_REASON,
-            "caller_key",
-          ),
-        );
-      }
+          traceIndex,
+          derived,
+          AMBIGUOUS_TRACE_KEY_REASON,
+          "caller_key",
+        ),
+      );
     }
   }
 

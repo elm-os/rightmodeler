@@ -32,7 +32,17 @@ export async function ${name}(prompt: string) {
 }
 `;
 
-function referenceCases(): string {
+type Mix = readonly (readonly [family: string, model: string])[];
+
+const sharesPlainSite: Mix = [
+  ["own", "acme/a-1"],
+  ["own", "acme/b-1"],
+  ["own", "acme/r-1"],
+  ["helped", "acme/r-1"],
+  ["helped", "acme/h-1"],
+];
+
+function referenceCases(mix: Mix): string {
   const lines: string[] = [];
   const add = (family: string, model: string, count: number) => {
     for (let index = 0; index < count; index += 1) {
@@ -59,15 +69,22 @@ function referenceCases(): string {
       );
     }
   };
-  add("own", "acme/a-1", 30);
-  add("own", "acme/b-1", 30);
-  add("own", "acme/r-1", 30);
-  add("helped", "acme/r-1", 30);
-  add("helped", "acme/h-1", 30);
+  for (const [family, model] of mix) add(family, model, 30);
   return `${lines.join("\n")}\n`;
 }
 
-async function plan(helperTelemetry: string) {
+// More call sites: file, model, and whether it takes the helper's telemetry.
+type Extra = readonly (readonly [
+  file: string,
+  model: string,
+  helper: boolean,
+])[];
+
+async function plan(
+  helperTelemetry: string,
+  mix: Mix = sharesPlainSite,
+  extra: Extra = [],
+) {
   const root = await mkdtemp(join(tmpdir(), "rightmodeler-caller-key-"));
   temporaryDirectories.push(root);
   const repo = join(root, "app");
@@ -87,9 +104,15 @@ async function plan(helperTelemetry: string) {
     join(repo, "src", "helper.ts"),
     call("callModel", "acme/h-1", helperTelemetry),
   );
+  for (const [file, model, helper] of extra) {
+    await writeFile(
+      join(repo, "src", file),
+      call("extra", model, helper ? helperTelemetry : ""),
+    );
+  }
   await initializeFixtureRepository(repo);
   const traces = join(root, "cases.jsonl");
-  await writeFile(traces, referenceCases());
+  await writeFile(traces, referenceCases(mix));
   const result = await runCli([
     "init",
     "--through",
@@ -121,16 +144,21 @@ async function plan(helperTelemetry: string) {
   return { reconcile, shortlist };
 }
 
+const FROM_CALLER = "\n    telemetry: { functionId: name },";
+
+function ownOf({ shortlist }: Awaited<ReturnType<typeof plan>>) {
+  return {
+    plan: shortlist.familyPlans.find(({ familyId }) => familyId === "own"),
+    cases: shortlist.cases.filter(({ family }) => family === "own"),
+  };
+}
+
 afterAll(removeTemporaryDirectories);
 
 describe("caller-key placement", () => {
   it("keeps the placement of a family with two call sites of its own when another family is rebound", async () => {
     const plain = await plan("");
-    const fromCaller = await plan("\n    telemetry: { functionId: name },");
-    const ownOf = ({ shortlist }: typeof plain) => ({
-      plan: shortlist.familyPlans.find(({ familyId }) => familyId === "own"),
-      cases: shortlist.cases.filter(({ family }) => family === "own"),
-    });
+    const fromCaller = await plan(FROM_CALLER);
 
     expect(ownOf(plain).plan!.stepIds).toHaveLength(2);
     expect(ownOf(fromCaller)).toEqual(ownOf(plain));
@@ -146,5 +174,70 @@ describe("caller-key placement", () => {
         ({ familyId }) => familyId === "helped",
       ),
     ).toMatchObject({ binding: "caller_key", stepIds: [derived[0]!.stepId] });
+  });
+
+  it("keeps the placement of a family with two call sites of its own that shares the helper itself", async () => {
+    const mix: Mix = [
+      ["own", "acme/a-1"],
+      ["own", "acme/b-1"],
+      ["own", "acme/h-1"],
+      ["helped", "acme/h-1"],
+    ];
+    const plain = await plan("", mix);
+    const fromCaller = await plan(FROM_CALLER, mix);
+
+    expect(ownOf(plain).plan!.stepIds).toHaveLength(2);
+    expect(ownOf(fromCaller)).toEqual(ownOf(plain));
+  });
+
+  it("plans all cases of a family on the helper that is not protected and keeps the protecting family's placement", async () => {
+    // `spread` reaches the helper that `own` protects and a second helper, g.ts.
+    const mix: Mix = [
+      ["own", "acme/a-1"],
+      ["own", "acme/b-1"],
+      ["own", "acme/h-1"],
+      ["spread", "acme/h-1"],
+      ["spread", "acme/g-1"],
+    ];
+    const extra: Extra = [["g.ts", "acme/g-1", true]];
+    const plain = await plan("", mix, extra);
+    const fromCaller = await plan(FROM_CALLER, mix, extra);
+
+    expect(ownOf(plain).plan!.stepIds).toHaveLength(2);
+    expect(ownOf(fromCaller)).toEqual(ownOf(plain));
+
+    const derived = fromCaller.reconcile.records.filter(
+      ({ callerKeyOf }) => callerKeyOf !== undefined,
+    );
+    expect(derived.map(({ callSite }) => callSite.path)).toEqual(["src/g.ts"]);
+    expect(
+      fromCaller.shortlist.familyPlans.find(
+        ({ familyId }) => familyId === "spread",
+      ),
+    ).toMatchObject({ binding: "caller_key", stepIds: [derived[0]!.stepId] });
+    const spreadCases = fromCaller.shortlist.cases.filter(
+      ({ family }) => family === "spread",
+    );
+    expect(spreadCases.length).toBeGreaterThan(30);
+    expect(
+      spreadCases.every(({ stepId }) => stepId === derived[0]!.stepId),
+    ).toBe(true);
+  });
+
+  it("derives nothing for a family whose every step is ambiguous between the helper and a plain site", async () => {
+    const mix: Mix = [["tied", "acme/h-1"]];
+    const extra: Extra = [["p.ts", "acme/h-1", false]];
+    const plain = await plan("", mix, extra);
+    const fromCaller = await plan(FROM_CALLER, mix, extra);
+
+    expect(
+      fromCaller.reconcile.records.filter(
+        ({ callerKeyOf }) => callerKeyOf !== undefined,
+      ),
+    ).toEqual([]);
+    expect(fromCaller.shortlist.familyPlans).toEqual(
+      plain.shortlist.familyPlans,
+    );
+    expect(fromCaller.shortlist.cases).toEqual(plain.shortlist.cases);
   });
 });

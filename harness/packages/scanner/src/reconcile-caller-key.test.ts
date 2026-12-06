@@ -259,8 +259,8 @@ describe("caller-key reconcile pass", () => {
     });
   });
 
-  it("counts steps without a family as one more family and never derives a step for them", () => {
-    const result = run(
+  it("leaves a caller site that steps without a family reach as it is and never derives a step for them", () => {
+    const shared = run(
       steps([
         ["router", "acme/large-1", 2],
         [undefined, "acme/large-1", 2],
@@ -268,14 +268,71 @@ describe("caller-key reconcile pass", () => {
       [caller("helper")],
     );
 
-    expect(result.records.map(({ family }) => family)).toEqual(["router"]);
-    for (const traceStep of result.traceSteps) {
-      expect(traceStep.via).toBe(
-        traceStep.normalizedStep.family === undefined
-          ? "trajectory_position"
-          : "caller_key",
-      );
-    }
+    expect(shared.records).toEqual([]);
+    expect(shared.traceSteps).toEqual(shared.base.traceSteps);
+
+    const records = [caller("first", "acme/a"), caller("second", "acme/b")];
+    const trace = steps([
+      ["router", "acme/a", 1],
+      ["router", "acme/b", 1],
+      [undefined, "acme/a", 1],
+    ]);
+    const result = run(trace, records);
+
+    expect(
+      result.records.map(({ family, callerKeyOf }) => [family, callerKeyOf]),
+    ).toEqual([["router", "second"]]);
+    expect(result.traceSteps.map((traceStep) => boundIds(traceStep))).toEqual([
+      ["first"],
+      [result.records[0]!.stepId],
+      ["first"],
+    ]);
+  });
+
+  it("leaves a caller site that a family with two call sites of its own reaches as it is", () => {
+    const records = [
+      record("first", "acme/a"),
+      record("second", "acme/b"),
+      caller("helper", "acme/h"),
+    ];
+    const reaching = run(
+      steps([
+        ["own", "acme/a", 1],
+        ["own", "acme/b", 1],
+        ["own", "acme/h", 1],
+        ["helped", "acme/h", 2],
+      ]),
+      records,
+    );
+
+    expect(reaching.records).toEqual([]);
+    expect(reaching.traceSteps).toEqual(reaching.base.traceSteps);
+
+    // A family that reaches no record is not sent to the protected site either.
+    const unmatched = run(
+      steps([
+        ["own", "acme/a", 1],
+        ["own", "acme/b", 1],
+        ["own", "acme/h", 1],
+        ["helped", "acme/z", 2],
+      ]),
+      records,
+    );
+
+    expect(unmatched.records).toEqual([]);
+    expect(unmatched.traceSteps).toEqual(unmatched.base.traceSteps);
+  });
+
+  it("derives no record for a family whose every step also reaches a plain site", () => {
+    const records = [caller("helper", "acme/a"), record("plain", "acme/a")];
+    const result = run(steps([["router", "acme/a", 2]]), records);
+
+    expect(result.base.traceSteps[0]).toMatchObject({
+      status: "ambiguous",
+      reason: AMBIGUOUS_MODEL_ID_REASON,
+    });
+    expect(result.records).toEqual([]);
+    expect(result.traceSteps).toEqual(result.base.traceSteps);
   });
 
   it("keeps the binding of a step bound to a record that is not one of the family's caller sites", () => {
@@ -302,9 +359,10 @@ describe("caller-key reconcile pass", () => {
 });
 
 // The exhaustive domain: up to three records, each a literal key `k`, a caller site or a plain
-// call, with model null or `m`; families from {k, f1, f2} with one or two steps each, every step
-// running `m` or `n`; steps in single-step trajectories or packed into trajectories as long as
-// the record list, so the position join is reached too.
+// call, with model null or `m`; families from {k, f1, f2} with one or two steps each, plus
+// possibly one step without a family, every step running `m` or `n`; steps in single-step
+// trajectories or packed into trajectories as long as the record list, so the position join is
+// reached too.
 type RecordKind = "literal" | "caller" | "plain";
 const RECORD_OPTIONS = (["literal", "caller", "plain"] as const).flatMap(
   (kind) => [null, "m"].map((model) => ({ kind, model })),
@@ -322,20 +380,17 @@ function recordsFor(
   );
 }
 
-function stepConfigurations(): { family: string; model: string }[][] {
-  const configurations: { family: string; model: string }[][] = [[]];
-  for (const family of FAMILIES) {
-    const next: { family: string; model: string }[][] = [];
+type StepConfiguration = { family: string | undefined; model: string }[];
+
+function stepConfigurations(): StepConfiguration[] {
+  const configurations: StepConfiguration[] = [[]];
+  for (const family of [...FAMILIES, undefined]) {
+    const next: StepConfiguration[] = [];
     for (const configuration of configurations) {
       next.push(configuration);
-      for (const models of [
-        ["m"],
-        ["n"],
-        ["m", "m"],
-        ["m", "n"],
-        ["n", "m"],
-        ["n", "n"],
-      ]) {
+      for (const models of family === undefined
+        ? [["m"], ["n"]]
+        : [["m"], ["n"], ["m", "m"], ["m", "n"], ["n", "m"], ["n", "n"]]) {
         next.push([
           ...configuration,
           ...models.map((model) => ({ family, model })),
@@ -348,17 +403,17 @@ function stepConfigurations(): { family: string; model: string }[][] {
 }
 
 function layouts(
-  configuration: readonly { family: string; model: string }[],
+  configuration: StepConfiguration,
   recordCount: number,
 ): TraceStep[][] {
   const solo = configuration.map(({ family, model }, index) => ({
-    family,
+    ...(family === undefined ? {} : { family }),
     model,
     trajectoryId: `t${index}`,
     stepIndex: 0,
   }));
   const packed = configuration.map(({ family, model }, index) => ({
-    family,
+    ...(family === undefined ? {} : { family }),
     model,
     trajectoryId: `t${Math.floor(index / recordCount)}`,
     stepIndex: index % recordCount,
@@ -370,7 +425,7 @@ function checkArrangement(
   records: StepRecord[],
   trace: TraceStep[],
   label: string,
-): string[] {
+): { failures: string[]; leftAloneProtects: boolean } {
   const failures: string[] = [];
   const fail = (message: string) => failures.push(`${label}: ${message}`);
   const base = reconcile(trace, records);
@@ -413,6 +468,29 @@ function checkArrangement(
       .filter(({ traceKeyFromCaller }) => traceKeyFromCaller)
       .map(({ stepId }) => stepId),
   );
+  // A caller site is protected when a step of a family left alone, or a step without a family,
+  // is matched to it.
+  const protectedIds = new Set(
+    base.traceSteps.flatMap((traceStep) =>
+      traceStep.status === "matched" &&
+      callerIds.has(traceStep.stepId!) &&
+      (traceStep.normalizedStep.family === undefined ||
+        (ownSiteCount.get(traceStep.normalizedStep.family) ?? 0) >= 2)
+        ? [traceStep.stepId!]
+        : [],
+    ),
+  );
+  for (const stepId of callerIds) {
+    if (protectedIds.has(stepId)) continue;
+    if (
+      result.traceSteps.some(
+        (traceStep) =>
+          traceStep.status === "matched" && traceStep.stepId === stepId,
+      )
+    ) {
+      fail(`a step stays matched to the open caller site ${stepId}`);
+    }
+  }
   const derivedFamily = new Map(
     result.records.map(({ stepId, family }) => [stepId, family]),
   );
@@ -425,6 +503,8 @@ function checkArrangement(
       fail(`derived id ${derived.stepId} is a scanned id`);
     if (!callerIds.has(derived.callerKeyOf!))
       fail(`derived on ${derived.callerKeyOf}`);
+    if (protectedIds.has(derived.callerKeyOf!))
+      fail(`derived on the protected site ${derived.callerKeyOf}`);
     if (!eligible(derived.family)) fail(`derived for ${derived.family}`);
     if (derived.traceKey !== derived.family) fail("derived traceKey");
     if ("traceKeyFromCaller" in derived)
@@ -443,7 +523,11 @@ function checkArrangement(
       fail(`step ${index} bound to derived and scanned records`);
     }
     if (traceStep === before) continue;
+    // A family left alone, a literal key family and a step without a family keep the base.
     if (!eligible(family)) fail(`step ${index} of ${family} rebound`);
+    if (boundIds(before).some((stepId) => protectedIds.has(stepId))) {
+      fail(`step ${index} rebound off a protected site`);
+    }
     if (traceStep.via !== "caller_key")
       fail(`step ${index} via ${traceStep.via}`);
     if (
@@ -454,6 +538,15 @@ function checkArrangement(
     }
   }
   for (const family of new Set(result.records.map(({ family }) => family))) {
+    if (
+      !result.traceSteps.some(
+        (traceStep, index) =>
+          traceStep.normalizedStep.family === family &&
+          traceStep !== base.traceSteps[index],
+      )
+    ) {
+      fail(`derived records for ${family} without a rebound step`);
+    }
     for (const [index, before] of base.traceSteps.entries()) {
       if (
         before.normalizedStep.family === family &&
@@ -464,7 +557,20 @@ function checkArrangement(
       }
     }
   }
-  return failures;
+  // Whether a family left alone protects a caller site that an eligible family reaches.
+  const leftAloneProtects = base.traceSteps.some(
+    (traceStep) =>
+      traceStep.status === "matched" &&
+      protectedIds.has(traceStep.stepId!) &&
+      traceStep.normalizedStep.family !== undefined &&
+      !eligible(traceStep.normalizedStep.family) &&
+      base.traceSteps.some(
+        (other) =>
+          eligible(other.normalizedStep.family) &&
+          boundIds(other).includes(traceStep.stepId!),
+      ),
+  );
+  return { failures, leftAloneProtects };
 }
 
 function exhaust(
@@ -483,7 +589,7 @@ function exhaust(
       for (const trace of layouts(configuration, records.length)) {
         cases += 1;
         const label = `${JSON.stringify(arrangement)} ${JSON.stringify(trace)}`;
-        const found = checkArrangement(records, trace, label);
+        const found = checkArrangement(records, trace, label).failures;
         failures.push(...found.slice(0, 1));
         if (failures.length > 5) return { cases, rebound, failures };
         if (
@@ -508,7 +614,7 @@ describe("caller-key reconcile pass, exhaustive", () => {
     ];
     const { cases, rebound, failures } = exhaust(arrangements);
     expect(failures).toEqual([]);
-    expect(cases).toBe(6 * 342 + 36 * 342 * 2);
+    expect(cases).toBe(6 * 1028 + 36 * 1028 * 2);
     expect(rebound).toBeGreaterThan(0);
   });
 
@@ -519,7 +625,56 @@ describe("caller-key reconcile pass, exhaustive", () => {
       );
       const { cases, failures } = exhaust(arrangements);
       expect(failures).toEqual([]);
-      expect(cases).toBe(36 * 342 * 2);
+      expect(cases).toBe(36 * 1028 * 2);
     });
   }
+
+  // The domain above cannot give a family two call sites of its own and a caller site too, so
+  // this one does: plain sites with models `a` and `b`, one or two caller sites with model `c`,
+  // `d` or null, and families f1 and f2 that each run any subset of {a, b, c, d, z}, one step per
+  // model.
+  it("exhaustive: a family with two call sites of its own on a caller site", () => {
+    const callerSets: (string | null)[][] = [
+      ["c"],
+      [null],
+      ["c", "d"],
+      ["c", null],
+      [null, null],
+    ];
+    const models = ["a", "b", "c", "d", "z"];
+    const subsets = Array.from({ length: 1 << models.length }, (_, mask) =>
+      models.filter((_, bit) => (mask >> bit) & 1),
+    );
+    let cases = 0;
+    let protects = 0;
+    const failures: string[] = [];
+    for (const callers of callerSets) {
+      const records = [
+        record("plain-a", "a"),
+        record("plain-b", "b"),
+        ...callers.map((model, index) => caller(`caller-${index}`, model)),
+      ];
+      for (const first of subsets) {
+        for (const second of subsets) {
+          const trace = [
+            ...first.map((model) => ["f1", model] as const),
+            ...second.map((model) => ["f2", model] as const),
+          ].map(([family, model], index) => ({
+            family,
+            model,
+            trajectoryId: `t${index}`,
+            stepIndex: 0,
+          }));
+          cases += 1;
+          const label = `${JSON.stringify(callers)} ${JSON.stringify(trace)}`;
+          const found = checkArrangement(records, trace, label);
+          failures.push(...found.failures.slice(0, 1));
+          if (found.leftAloneProtects) protects += 1;
+        }
+      }
+    }
+    expect(failures.slice(0, 5)).toEqual([]);
+    expect(cases).toBe(5 * 32 * 32);
+    expect(protects).toBeGreaterThan(0);
+  });
 });

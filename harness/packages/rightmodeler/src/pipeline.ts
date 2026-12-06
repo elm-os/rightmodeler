@@ -3291,8 +3291,11 @@ async function planFamilies(
       observation?.traceId === undefined
         ? undefined
         : bindings.get(traceStepKey(observation.traceId, content.stepIndex));
-    // A caller-key family still shares the sites it reaches outside its derived steps,
-    // so a family left alone keeps the placement it had before the pass.
+    // A caller-key family's cases still bound to a scanned site count here, and the pass
+    // rebinds no step off a caller site that a family left alone reaches, so such a site
+    // stays shared and that family keeps its placement. The caller-key family itself is
+    // planned on its derived steps alone, with every sendable case, also the cases whose steps
+    // stayed on a scanned site.
     if (
       (keyedFamilies.has(content.family) &&
         !callerKeyFamilies.has(content.family)) ||

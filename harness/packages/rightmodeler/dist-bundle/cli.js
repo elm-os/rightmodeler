@@ -34863,6 +34863,9 @@ function bindCallerKeys(normalizedSteps, stepRecords, base) {
       ownSites.set(family, (ownSites.get(family) ?? 0) + 1);
     }
   }
+  const leftAlone = (family) => family === void 0 || family === UNCLASSIFIED_FAMILY || (ownSites.get(family) ?? 0) >= 2;
+  const protectedSites = new Set(base.traceSteps.flatMap((traceStep) => traceStep.status === "matched" && leftAlone(traceStep.normalizedStep.family) ? [traceStep.stepId] : []));
+  const openSites = callerSites.filter(({ stepId }) => !protectedSites.has(stepId));
   const stepsByFamily = /* @__PURE__ */ new Map();
   for (const [index, step] of normalizedSteps.entries()) {
     if (step.family !== void 0 && step.family !== UNCLASSIFIED_FAMILY && !literalKeys.has(step.family)) {
@@ -34879,10 +34882,13 @@ function bindCallerKeys(normalizedSteps, stepRecords, base) {
       continue;
     const steps = stepsByFamily.get(family);
     const reached = new Set(steps.flatMap(({ step }) => reachedStepIds(step)));
-    const sites = reached.size === 0 ? callerSites : callerSites.filter(({ stepId }) => reached.has(stepId));
+    const sites = reached.size === 0 ? openSites : openSites.filter(({ stepId }) => reached.has(stepId));
     if (sites.length === 0)
       continue;
     const siteIds = new Set(sites.map(({ stepId }) => stepId));
+    const moved = steps.filter(({ step }) => reachedStepIds(step).every((stepId) => siteIds.has(stepId)));
+    if (moved.length === 0)
+      continue;
     const derived = sites.map((site) => {
       const { traceKeyFromCaller: _fromCaller, ...scanned } = site;
       return {
@@ -34894,10 +34900,8 @@ function bindCallerKeys(normalizedSteps, stepRecords, base) {
       };
     });
     records.push(...derived);
-    for (const { step, traceIndex } of steps) {
-      if (reachedStepIds(step).every((stepId) => siteIds.has(stepId))) {
-        rebound.set(step, joinCandidates(step, traceIndex, derived, AMBIGUOUS_TRACE_KEY_REASON, "caller_key"));
-      }
+    for (const { step, traceIndex } of moved) {
+      rebound.set(step, joinCandidates(step, traceIndex, derived, AMBIGUOUS_TRACE_KEY_REASON, "caller_key"));
     }
   }
   const traceSteps = [
