@@ -438,6 +438,79 @@ describe("helper apps on reference cases", () => {
     ]);
   });
 
+  it("object-args: estimate names the family and the caller_key binding on each derived step", async () => {
+    const { repo, traces, storeRoot } = await helperApp(
+      "object-args",
+      await textCases(),
+    );
+    const stub = await startStub();
+    const estimate = (output: string) =>
+      runCli(
+        [
+          "estimate",
+          "--traces",
+          traces,
+          "--base-url",
+          `http://127.0.0.1:${stub.port}/v1`,
+          "--api-key-env",
+          apiKeyEnv,
+          "--candidate",
+          "acme/small-1",
+          "--output",
+          output,
+          "--repo",
+          repo,
+        ],
+        env,
+      );
+    let json;
+    let human;
+    try {
+      json = await estimate("json");
+      human = await estimate("human");
+    } finally {
+      await stub.close();
+    }
+
+    expect(json.code, json.stderr).toBe(0);
+    const derived = (
+      (await readStageArtifact(storeRoot, "reconcile")) as {
+        records: StoredRecord[];
+      }
+    ).records.filter(({ callerKeyOf }) => callerKeyOf !== undefined);
+    const shortlist = (
+      JSON.parse(json.stdout) as {
+        shortlist: Array<{ stepId: string; family?: string; binding?: string }>;
+      }
+    ).shortlist;
+    expect(shortlist).toHaveLength(3);
+    expect(
+      shortlist.map(({ stepId, family, binding }) => ({
+        stepId,
+        family,
+        binding,
+      })),
+    ).toEqual(
+      expect.arrayContaining(
+        derived.map(({ stepId, traceKey }) => ({
+          stepId,
+          family: traceKey,
+          binding: "caller_key",
+        })),
+      ),
+    );
+    expect(new Set(shortlist.map(({ family }) => family))).toEqual(
+      new Set(textFamilies),
+    );
+
+    expect(human.code, human.stderr).toBe(0);
+    for (const { stepId, traceKey } of derived) {
+      expect(human.stdout).toContain(
+        `stepId=${stepId}, family=${traceKey}, binding=caller_key, candidateIds=acme/small-1`,
+      );
+    }
+  });
+
   it("shared-literal: apply refuses the helper that writes one model for every family", async () => {
     const { repo, traces, storeRoot } = await helperApp(
       "shared-literal",

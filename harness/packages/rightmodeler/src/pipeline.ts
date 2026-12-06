@@ -1252,8 +1252,22 @@ export async function estimateReplay(options: PipelineOptions): Promise<
       withCurrentPricing(plan, known, candidates),
     ),
   });
+  // A step derived from a helper names its family and binding, so it is never read as a
+  // literal match; every other entry stays as it was.
+  const derivedFamilies = new Map(
+    (await loadReconcile(context)).records.flatMap(
+      ({ stepId, callerKeyOf, family }) =>
+        callerKeyOf === undefined ? [] : [[stepId, family] as const],
+    ),
+  );
   return {
     ...estimate,
+    shortlist: estimate.shortlist.map(({ stepId, ...entry }) => {
+      const family = derivedFamilies.get(stepId);
+      return family === undefined
+        ? { stepId, ...entry }
+        : { stepId, family, binding: "caller_key" as const, ...entry };
+    }),
     ...(usesPlanRoute(context)
       ? {
           basis: `List-price equivalents from the price list ${context.catalogReference ?? DEFAULT_PLAN_PRICE_LIST} for calls made through a plan you are signed in to (charged to that plan's usage allowance, not billed in dollars), and current provider catalog pricing for any API route. Worst-case candidate reservation from corpus token bounds; holdout uses the most expensive possible family winner. Judge calls are priced at two calls per replayed cell. A plan route sets no output cap, so actual use can exceed this figure.${estimate.preferenceCalls === undefined ? "" : PREFERENCE_BASIS}`,
