@@ -100,6 +100,7 @@ import {
   type SubstitutedResponse,
 } from "@rightmodeler/replay";
 import {
+  bindCallerKeys,
   createMatcherRegistry,
   detectTech,
   evaluateCoverage,
@@ -266,7 +267,7 @@ const AVAILABILITY_FLOOR = 0.7;
 const GATE_POLICY_BASE_VERSION = "phase-a-v3";
 const REPLAY_PROMPT_REVISION = "replay-prompt-v1";
 const SCAN_REVISION = "scan-call-sites-v3";
-const TRACE_BINDING_REVISION = "trace-key-first-v1";
+const TRACE_BINDING_REVISION = "caller-key-v1";
 const TRACE_READER_REVISION = "gateway-exclusions-v1";
 const API_KEY_ENV_DEFAULT = "RIGHTMODELER_API_KEY";
 const USAGE_UNAVAILABLE_REMEDY =
@@ -299,7 +300,9 @@ const reconcileOutputSchema = z.strictObject({
         traceId: z.string().min(1),
         stepIndex: z.number().int().nonnegative(),
         stepIds: z.array(z.string().min(1)),
-        via: z.enum(["trajectory_position", "trace_key", "model"]).optional(),
+        via: z
+          .enum(["trajectory_position", "trace_key", "model", "caller_key"])
+          .optional(),
       }),
     )
     .default([]),
@@ -373,7 +376,7 @@ const familyPlanSchema = z.strictObject({
       required: z.number().int().nonnegative(),
     })
     .optional(),
-  binding: z.enum(["trace_key", "trace_match"]).optional(),
+  binding: z.enum(["trace_key", "trace_match", "caller_key"]).optional(),
   leftOutCases: z.number().int().positive().optional(),
 });
 const replayPlanSchema = z.strictObject({
@@ -3071,20 +3074,24 @@ async function executeReconcile(
     }
     return scanOutput.records;
   })();
+  const runSteps = ingestOutput.runs.map(({ traceId, steps }) =>
+    steps.map((step) => ({ ...step, traceId })),
+  );
+  const allSteps = runSteps.flat();
   const normalizedSteps =
     !keyed && records.every(({ currentModel }) => currentModel === null)
-      ? ingestOutput.runs
-          .filter(({ steps }) => steps.length === records.length)
-          .flatMap(({ traceId, steps }) =>
-            steps.map((step) => ({ ...step, traceId })),
-          )
-      : ingestOutput.runs.flatMap(({ traceId, steps }) =>
-          steps.map((step) => ({ ...step, traceId })),
-        );
+      ? runSteps.filter((steps) => steps.length === records.length).flat()
+      : allSteps;
   const result = reconcile(normalizedSteps, records);
-  const reconciledRecords = result.callSites.map(
-    ({ stepRecord }) => stepRecord,
-  );
+  // A step map names scanned steps only, so a Mode B run never gets a derived one.
+  const callerKeys =
+    context.modeBConfig === undefined
+      ? bindCallerKeys(allSteps, scanOutput.records, result)
+      : { records: [], traceSteps: result.traceSteps };
+  const reconciledRecords = [
+    ...result.callSites.map(({ stepRecord }) => stepRecord),
+    ...callerKeys.records,
+  ];
   for (const record of reconciledRecords) {
     await putMutableJson(
       context.store,
@@ -3112,7 +3119,7 @@ async function executeReconcile(
         ),
       ),
     ],
-    traceStepBindings: result.traceSteps.map(
+    traceStepBindings: callerKeys.traceSteps.map(
       ({ normalizedStep, status, stepId, candidateStepIds, via }) => ({
         traceId: normalizedStep.traceId,
         stepIndex: normalizedStep.stepIndex,
@@ -3267,14 +3274,28 @@ async function planFamilies(
       traceKey === undefined ? [] : [traceKey],
     ),
   );
+  const callerKeyFamilies = new Set(
+    records.flatMap(({ traceKey, callerKeyOf }) =>
+      callerKeyOf === undefined ? [] : [traceKey!],
+    ),
+  );
+  // Derived steps carry the family as their trace key, so they bind like a literal key.
+  const familyBinding = (
+    family: string,
+    kind: FamilyBinding["kind"],
+  ): NonNullable<FamilyPlan["binding"]> =>
+    kind === "trace_key" && callerKeyFamilies.has(family) ? "caller_key" : kind;
   const familiesByStep = new Map<string, Set<string>>();
   for (const { content, observation } of corpus.cases) {
     const bound =
       observation?.traceId === undefined
         ? undefined
         : bindings.get(traceStepKey(observation.traceId, content.stepIndex));
+    // A caller-key family still shares the sites it reaches outside its derived steps,
+    // so a family left alone keeps the placement it had before the pass.
     if (
-      keyedFamilies.has(content.family) ||
+      (keyedFamilies.has(content.family) &&
+        !callerKeyFamilies.has(content.family)) ||
       bound?.length !== 1 ||
       keyedStepIds.has(bound[0]!)
     ) {
@@ -3377,9 +3398,9 @@ async function planFamilies(
         stepIds,
         ...(abstainReason === undefined ? {} : { abstainReason }),
         ...(binding !== undefined
-          ? { binding: binding.kind }
+          ? { binding: familyBinding(family, binding.kind) }
           : keyedFamilies.has(family)
-            ? { binding: "trace_key" as const }
+            ? { binding: familyBinding(family, "trace_key") }
             : {}),
         ...(leftOutCases > 0 ? { leftOutCases } : {}),
       },
@@ -6040,7 +6061,9 @@ async function materializeAggregationFacts(
   );
   const traceBound = new Map(
     plan.familyPlans
-      .filter(({ binding }) => binding === "trace_key")
+      .filter(
+        ({ binding }) => binding === "trace_key" || binding === "caller_key",
+      )
       .map(({ familyId, stepIds }) => [familyId, stepIds.length]),
   );
   const expectedAssignments = (

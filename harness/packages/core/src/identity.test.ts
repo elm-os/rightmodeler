@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   canonicalJson,
+  computeCallerKeyStepId,
   computeEvidenceQuestionId,
   computeRunSpecDigest,
   computeStepId,
@@ -63,6 +64,24 @@ describe("canonical identity", () => {
     expect(qualified).not.toBe(legacy);
     expect(computeStepId({ ...input, traceKey: "keywords" })).not.toBe(
       qualified,
+    );
+  });
+
+  it("computes a caller-key step identity from the call site and the family", () => {
+    const callerStepId =
+      "15c9f9a3e68916635617bf5f96690359011439615f85be0c7994706d9ab33140";
+
+    expect(computeCallerKeyStepId(callerStepId, "router")).toBe(
+      "3e0e8169f1d91db28454090033dea39be1b05f6336b55213f5c60675a84d1b04",
+    );
+    expect(computeCallerKeyStepId(callerStepId, "keywords")).not.toBe(
+      computeCallerKeyStepId(callerStepId, "router"),
+    );
+    expect(computeCallerKeyStepId("other", "router")).not.toBe(
+      computeCallerKeyStepId(callerStepId, "router"),
+    );
+    expect(computeCallerKeyStepId(callerStepId, "router")).not.toBe(
+      callerStepId,
     );
   });
 

@@ -25428,6 +25428,9 @@ function computeStepId(input) {
     ...input.traceKey === void 0 ? {} : { traceKey: input.traceKey }
   });
 }
+function computeCallerKeyStepId(callerStepId, family) {
+  return canonicalDigest({ label: "caller-key-step", callerStepId, family });
+}
 function computeEvidenceQuestionId(input) {
   return canonicalDigest({
     corpusVersionId: input.corpusVersionId,
@@ -34829,6 +34832,85 @@ function reconcile(normalizedSteps, stepRecords) {
     unmatchedCallSites: callSites.filter(({ status }) => status === "unmatched"),
     ambiguousTraceSteps: traceSteps.filter(({ status }) => status === "ambiguous"),
     ambiguousCallSites: callSites.filter(({ status }) => status === "ambiguous")
+  };
+}
+var UNCLASSIFIED_FAMILY = "unclassified";
+function bindCallerKeys(normalizedSteps, stepRecords, base) {
+  const callerSites = stepRecords.filter(({ traceKeyFromCaller }) => traceKeyFromCaller === true);
+  if (callerSites.length === 0) {
+    return { records: [], traceSteps: base.traceSteps };
+  }
+  const literalKeys = new Set(stepRecords.flatMap(({ traceKey }) => traceKey === void 0 ? [] : [traceKey]));
+  const keyedStepIds = new Set(stepRecords.flatMap(({ stepId, traceKey }) => traceKey === void 0 ? [] : [stepId]));
+  const baseByStep = new Map(base.traceSteps.map((traceStep) => [traceStep.normalizedStep, traceStep]));
+  const reachedStepIds = (step) => {
+    const traceStep = baseByStep.get(step);
+    return traceStep?.status === "matched" ? [traceStep.stepId] : traceStep?.status === "ambiguous" ? traceStep.candidateStepIds : [];
+  };
+  const familiesBySite = /* @__PURE__ */ new Map();
+  for (const traceStep of base.traceSteps) {
+    if (traceStep.status !== "matched" || keyedStepIds.has(traceStep.stepId)) {
+      continue;
+    }
+    const families = familiesBySite.get(traceStep.stepId) ?? /* @__PURE__ */ new Set();
+    families.add(traceStep.normalizedStep.family ?? UNCLASSIFIED_FAMILY);
+    familiesBySite.set(traceStep.stepId, families);
+  }
+  const ownSites = /* @__PURE__ */ new Map();
+  for (const families of familiesBySite.values()) {
+    if (families.size === 1) {
+      const [family] = families;
+      ownSites.set(family, (ownSites.get(family) ?? 0) + 1);
+    }
+  }
+  const stepsByFamily = /* @__PURE__ */ new Map();
+  for (const [index, step] of normalizedSteps.entries()) {
+    if (step.family !== void 0 && step.family !== UNCLASSIFIED_FAMILY && !literalKeys.has(step.family)) {
+      append(stepsByFamily, step.family, {
+        step,
+        traceIndex: baseByStep.get(step)?.traceIndex ?? index
+      });
+    }
+  }
+  const records = [];
+  const rebound = /* @__PURE__ */ new Map();
+  for (const family of [...stepsByFamily.keys()].sort()) {
+    if ((ownSites.get(family) ?? 0) >= 2)
+      continue;
+    const steps = stepsByFamily.get(family);
+    const reached = new Set(steps.flatMap(({ step }) => reachedStepIds(step)));
+    const sites = reached.size === 0 ? callerSites : callerSites.filter(({ stepId }) => reached.has(stepId));
+    if (sites.length === 0)
+      continue;
+    const siteIds = new Set(sites.map(({ stepId }) => stepId));
+    const derived = sites.map((site) => {
+      const { traceKeyFromCaller: _fromCaller, ...scanned } = site;
+      return {
+        ...scanned,
+        stepId: computeCallerKeyStepId(site.stepId, family),
+        family,
+        traceKey: family,
+        callerKeyOf: site.stepId
+      };
+    });
+    records.push(...derived);
+    for (const { step, traceIndex } of steps) {
+      if (reachedStepIds(step).every((stepId) => siteIds.has(stepId))) {
+        rebound.set(step, joinCandidates(step, traceIndex, derived, AMBIGUOUS_TRACE_KEY_REASON, "caller_key"));
+      }
+    }
+  }
+  const traceSteps = [
+    ...base.traceSteps.map((traceStep) => rebound.get(traceStep.normalizedStep) ?? traceStep),
+    ...normalizedSteps.flatMap((step) => {
+      const traceStep = rebound.get(step);
+      return traceStep === void 0 || baseByStep.has(step) ? [] : [traceStep];
+    })
+  ];
+  const enriched = enrichCallSites(traceSteps, records);
+  return {
+    records: records.map(({ stepId }) => enriched.get(stepId)),
+    traceSteps
   };
 }
 
@@ -46708,7 +46790,7 @@ var AVAILABILITY_FLOOR = 0.7;
 var GATE_POLICY_BASE_VERSION = "phase-a-v3";
 var REPLAY_PROMPT_REVISION = "replay-prompt-v1";
 var SCAN_REVISION = "scan-call-sites-v3";
-var TRACE_BINDING_REVISION = "trace-key-first-v1";
+var TRACE_BINDING_REVISION = "caller-key-v1";
 var TRACE_READER_REVISION = "gateway-exclusions-v1";
 var API_KEY_ENV_DEFAULT = "RIGHTMODELER_API_KEY";
 var USAGE_UNAVAILABLE_REMEDY = "Publish a corpus version built from traces that include token usage. In reference cases, set usage.prompt_tokens and usage.completion_tokens on every line.";
@@ -46736,7 +46818,7 @@ var reconcileOutputSchema = external_exports.strictObject({
       traceId: external_exports.string().min(1),
       stepIndex: external_exports.number().int().nonnegative(),
       stepIds: external_exports.array(external_exports.string().min(1)),
-      via: external_exports.enum(["trajectory_position", "trace_key", "model"]).optional()
+      via: external_exports.enum(["trajectory_position", "trace_key", "model", "caller_key"]).optional()
     })
   ).default([])
 });
@@ -46807,7 +46889,7 @@ var familyPlanSchema = external_exports.strictObject({
     observed: external_exports.number().int().nonnegative(),
     required: external_exports.number().int().nonnegative()
   }).optional(),
-  binding: external_exports.enum(["trace_key", "trace_match"]).optional(),
+  binding: external_exports.enum(["trace_key", "trace_match", "caller_key"]).optional(),
   leftOutCases: external_exports.number().int().positive().optional()
 });
 var replayPlanSchema = external_exports.strictObject({
@@ -48738,15 +48820,17 @@ async function executeReconcile(context2, inputDigestValue) {
     }
     return scanOutput.records;
   })();
-  const normalizedSteps = !keyed && records.every(({ currentModel }) => currentModel === null) ? ingestOutput.runs.filter(({ steps }) => steps.length === records.length).flatMap(
-    ({ traceId, steps }) => steps.map((step) => ({ ...step, traceId }))
-  ) : ingestOutput.runs.flatMap(
+  const runSteps = ingestOutput.runs.map(
     ({ traceId, steps }) => steps.map((step) => ({ ...step, traceId }))
   );
+  const allSteps = runSteps.flat();
+  const normalizedSteps = !keyed && records.every(({ currentModel }) => currentModel === null) ? runSteps.filter((steps) => steps.length === records.length).flat() : allSteps;
   const result2 = reconcile(normalizedSteps, records);
-  const reconciledRecords = result2.callSites.map(
-    ({ stepRecord }) => stepRecord
-  );
+  const callerKeys = context2.modeBConfig === void 0 ? bindCallerKeys(allSteps, scanOutput.records, result2) : { records: [], traceSteps: result2.traceSteps };
+  const reconciledRecords = [
+    ...result2.callSites.map(({ stepRecord }) => stepRecord),
+    ...callerKeys.records
+  ];
   for (const record2 of reconciledRecords) {
     await putMutableJson(
       context2.store,
@@ -48774,7 +48858,7 @@ async function executeReconcile(context2, inputDigestValue) {
         )
       )
     ],
-    traceStepBindings: result2.traceSteps.map(
+    traceStepBindings: callerKeys.traceSteps.map(
       ({ normalizedStep, status, stepId, candidateStepIds, via }) => ({
         traceId: normalizedStep.traceId,
         stepIndex: normalizedStep.stepIndex,
@@ -48873,10 +48957,16 @@ async function planFamilies(context2, corpus, reconciled, approved) {
       ({ traceKey }) => traceKey === void 0 ? [] : [traceKey]
     )
   );
+  const callerKeyFamilies = new Set(
+    records.flatMap(
+      ({ traceKey, callerKeyOf }) => callerKeyOf === void 0 ? [] : [traceKey]
+    )
+  );
+  const familyBinding = (family, kind) => kind === "trace_key" && callerKeyFamilies.has(family) ? "caller_key" : kind;
   const familiesByStep = /* @__PURE__ */ new Map();
   for (const { content, observation } of corpus.cases) {
     const bound = observation?.traceId === void 0 ? void 0 : bindings.get(traceStepKey(observation.traceId, content.stepIndex));
-    if (keyedFamilies.has(content.family) || bound?.length !== 1 || keyedStepIds.has(bound[0])) {
+    if (keyedFamilies.has(content.family) && !callerKeyFamilies.has(content.family) || bound?.length !== 1 || keyedStepIds.has(bound[0])) {
       continue;
     }
     familiesByStep.set(
@@ -48950,7 +49040,7 @@ async function planFamilies(context2, corpus, reconciled, approved) {
         minimumHoldoutCases: context2.release.minimumHoldoutCases,
         stepIds,
         ...abstainReason === void 0 ? {} : { abstainReason },
-        ...binding !== void 0 ? { binding: binding.kind } : keyedFamilies.has(family) ? { binding: "trace_key" } : {},
+        ...binding !== void 0 ? { binding: familyBinding(family, binding.kind) } : keyedFamilies.has(family) ? { binding: familyBinding(family, "trace_key") } : {},
         ...leftOutCases > 0 ? { leftOutCases } : {}
       },
       caseSteps: placement.caseSteps,
@@ -50915,7 +51005,9 @@ async function materializeAggregationFacts(policy, ledger, plan, candidates, eva
     candidates.map((item) => [item.stepId, item.candidates])
   );
   const traceBound = new Map(
-    plan.familyPlans.filter(({ binding }) => binding === "trace_key").map(({ familyId, stepIds }) => [familyId, stepIds.length])
+    plan.familyPlans.filter(
+      ({ binding }) => binding === "trace_key" || binding === "caller_key"
+    ).map(({ familyId, stepIds }) => [familyId, stepIds.length])
   );
   const expectedAssignments = (family, candidateId3, corpusSplit) => plan.cases.filter(
     (item) => item.family === family && item.corpusSplit === corpusSplit && selectedByStep.get(item.stepId)?.some(({ id }) => id === candidateId3)
