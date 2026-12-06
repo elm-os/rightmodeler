@@ -425,7 +425,7 @@ function checkArrangement(
   records: StepRecord[],
   trace: TraceStep[],
   label: string,
-): { failures: string[]; leftAloneProtects: boolean } {
+) {
   const failures: string[] = [];
   const fail = (message: string) => failures.push(`${label}: ${message}`);
   const base = reconcile(trace, records);
@@ -494,6 +494,7 @@ function checkArrangement(
   const derivedFamily = new Map(
     result.records.map(({ stepId, family }) => [stepId, family]),
   );
+  const derivedFamilies = new Set(result.records.map(({ family }) => family));
   if (derivedFamily.size !== result.records.length) fail("derived ids repeat");
   if (JSON.stringify(again.records) !== JSON.stringify(result.records)) {
     fail("derived records differ between runs");
@@ -557,6 +558,42 @@ function checkArrangement(
       }
     }
   }
+  // The rule exactly, per eligible family: its sites are the open caller sites its steps reach,
+  // or every open caller site when they reach no record; a step moves when every record it is
+  // bound to is one of those sites; derived records exist only when some step moves.
+  const openIds = records
+    .map(({ stepId }) => stepId)
+    .filter((stepId) => callerIds.has(stepId) && !protectedIds.has(stepId));
+  for (const family of new Set(trace.flatMap(({ family }) => family ?? []))) {
+    if (!eligible(family)) continue;
+    const own = base.traceSteps.filter(
+      ({ normalizedStep }) => normalizedStep.family === family,
+    );
+    const reached = new Set(own.flatMap((traceStep) => boundIds(traceStep)));
+    const sites =
+      reached.size === 0
+        ? openIds
+        : openIds.filter((stepId) => reached.has(stepId));
+    const moves = (traceStep: (typeof own)[number]) =>
+      sites.length > 0 &&
+      boundIds(traceStep).every((stepId) => sites.includes(stepId));
+    const expected = own.some(moves) ? sites : [];
+    const actual = result.records
+      .filter((derived) => derived.family === family)
+      .map(({ callerKeyOf }) => callerKeyOf);
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+      fail(
+        `${family} derived on ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`,
+      );
+    }
+    for (const traceStep of own) {
+      const index = base.traceSteps.indexOf(traceStep);
+      const rebound = result.traceSteps[index] !== traceStep;
+      if (rebound !== (expected.length > 0 && moves(traceStep))) {
+        fail(`step ${index} of ${family} rebound: ${rebound}`);
+      }
+    }
+  }
   // Whether a family left alone protects a caller site that an eligible family reaches.
   const leftAloneProtects = base.traceSteps.some(
     (traceStep) =>
@@ -570,7 +607,58 @@ function checkArrangement(
           boundIds(other).includes(traceStep.stepId!),
       ),
   );
-  return { failures, leftAloneProtects };
+  return {
+    failures,
+    leftAloneProtects,
+    reach: {
+      derived: result.records.length > 0,
+      leftAloneProtects,
+      noFamilyProtects: base.traceSteps.some(
+        (traceStep) =>
+          traceStep.status === "matched" &&
+          protectedIds.has(traceStep.stepId!) &&
+          traceStep.normalizedStep.family === undefined &&
+          base.traceSteps.some(
+            (other) =>
+              eligible(other.normalizedStep.family) &&
+              boundIds(other).includes(traceStep.stepId!),
+          ),
+      ),
+      oneOwnSiteRebound: result.records.some(
+        ({ family }) => ownSiteCount.get(family) === 1,
+      ),
+      ambiguousRebind: result.traceSteps.some(
+        (traceStep, index) =>
+          traceStep !== base.traceSteps[index] &&
+          traceStep.status === "ambiguous",
+      ),
+      derivedFamilyKeepsScanned: result.traceSteps.some(
+        (traceStep, index) =>
+          traceStep === base.traceSteps[index] &&
+          derivedFamilies.has(traceStep.normalizedStep.family!) &&
+          boundIds(traceStep).length > 0,
+      ),
+      nothingMoved: [...new Set(trace.flatMap(({ family }) => family ?? []))]
+        .filter((family) => eligible(family) && !derivedFamilies.has(family))
+        .some((family) =>
+          base.traceSteps.some(
+            (traceStep) =>
+              traceStep.normalizedStep.family === family &&
+              boundIds(traceStep).some(
+                (stepId) => callerIds.has(stepId) && !protectedIds.has(stepId),
+              ),
+          ),
+        ),
+      unmatchedSentToOpenSites: [...derivedFamilies].some((family) =>
+        base.traceSteps
+          .filter(({ normalizedStep }) => normalizedStep.family === family)
+          .every(({ status }) => status === "unmatched"),
+      ),
+      positionJoin: base.traceSteps.some(
+        ({ via }) => via === "trajectory_position",
+      ),
+    },
+  };
 }
 
 function exhaust(
@@ -676,5 +764,200 @@ describe("caller-key reconcile pass, exhaustive", () => {
     expect(failures.slice(0, 5)).toEqual([]);
     expect(cases).toBe(5 * 32 * 32);
     expect(protects).toBeGreaterThan(0);
+  });
+});
+
+// The binding swarm: larger random arrangements than the exhaustive domain, checked with the same
+// oracle. Each seed picks a subset of features, then up to six records (a literal key `k` or `j`,
+// a caller site or a plain call, with model null, `m` or `n`, or for some seeds `p` or `q` too)
+// and up to five families from {k, j, f1, f2, f3} with up to four steps each, possibly steps
+// without a family and steps on a model no record has, laid out in single-step trajectories, in
+// random trajectories, or in trajectories as long as the record list so that the position join
+// is reached.
+// Raise the seed count for a long local run: RIGHTMODELER_SWARM_SEEDS=20000.
+const SWARM_SEEDS = Number(process.env.RIGHTMODELER_SWARM_SEEDS ?? "25");
+if (!Number.isInteger(SWARM_SEEDS) || SWARM_SEEDS < 1) {
+  throw new Error(
+    `RIGHTMODELER_SWARM_SEEDS must be a positive integer, got ${process.env.RIGHTMODELER_SWARM_SEEDS}`,
+  );
+}
+const SWARM_BATCH = 250;
+const swarmBatches = Array.from(
+  { length: Math.ceil(SWARM_SEEDS / SWARM_BATCH) },
+  (_, index) => {
+    const first = index * SWARM_BATCH + 1;
+    return { first, last: Math.min(SWARM_SEEDS, first + SWARM_BATCH - 1) };
+  },
+);
+
+function mulberry32(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let value = state;
+    value = Math.imul(value ^ (value >>> 15), value | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function swarmArrangement(seed: number): {
+  records: StepRecord[];
+  trace: TraceStep[];
+} {
+  const random = mulberry32(seed);
+  const pick = <T>(values: readonly T[]): T =>
+    values[Math.floor(random() * values.length)]!;
+  const features = {
+    secondLiteral: random() < 0.5,
+    nullModels: random() < 0.5,
+    unknownModel: random() < 0.5,
+    moreModels: random() < 0.5,
+    affinity: random() < 0.6,
+    distinctModels: random() < 0.5,
+    twoFamilies: random() < 0.5,
+    spreadFamily: random() < 0.5,
+    noFamily: random() < 0.4,
+    layout: pick(["solo", "random", "positional"] as const),
+  };
+  // With only two models a family can have two call sites of its own and reach a caller site
+  // only through the position join, so some seeds draw from four.
+  const known = features.moreModels ? ["m", "n", "p", "q"] : ["m", "n"];
+  // The position join needs every record without a model.
+  const positional = features.layout === "positional";
+  // Distinct models let the model join match a step to one record.
+  const unused = [...known].sort(() => random() - 0.5);
+  const records = Array.from({ length: 1 + Math.floor(random() * 6) }, () => {
+    const roll = random();
+    const kind: RecordKind =
+      roll < 0.25 ? "literal" : roll < 0.65 ? "caller" : "plain";
+    const model =
+      positional || (features.nullModels && random() < 0.4)
+        ? null
+        : features.distinctModels && unused.length > 0
+          ? unused.pop()!
+          : pick(known);
+    return {
+      kind,
+      model,
+      key: features.secondLiteral ? pick(["k", "j"]) : "k",
+    };
+  }).map(({ kind, model, key }, index) =>
+    record(`r${index}`, model, {
+      ...(kind === "literal" ? { traceKey: key } : {}),
+      fromCaller: kind === "caller",
+    }),
+  );
+  const models = features.unknownModel ? [...known, "o"] : known;
+  const entries: { family: string | undefined; model: string }[] = [];
+  const active = ["k", "j", "f1", "f2", "f3"]
+    .sort(() => random() - 0.5)
+    .slice(0, features.twoFamilies ? 2 : 5);
+  for (const [at, family] of active.entries()) {
+    // With affinity a family cycles through one to three models of its own, so it can have
+    // call sites of its own. A spread family runs every model.
+    const spread = features.spreadFamily && at === 0;
+    const own = spread
+      ? known
+      : [...models]
+          .sort(() => random() - 0.5)
+          .slice(0, 1 + Math.floor(random() * 3));
+    const count = spread ? known.length : Math.floor(random() * 5);
+    for (let index = 0; index < count; index += 1) {
+      entries.push({
+        family,
+        model:
+          features.affinity || spread ? own[index % own.length]! : pick(models),
+      });
+    }
+  }
+  if (features.noFamily) {
+    for (let index = 0; index <= Math.floor(random() * 2); index += 1) {
+      entries.push({ family: undefined, model: pick(models) });
+    }
+  }
+  if (entries.length === 0) {
+    entries.push({ family: pick(["f1", "f2"]), model: pick(models) });
+  }
+  for (let at = entries.length - 1; at > 0; at -= 1) {
+    const swap = Math.floor(random() * (at + 1));
+    [entries[at], entries[swap]] = [entries[swap]!, entries[at]!];
+  }
+  if (positional) {
+    // Whole trajectories, one step per record, so the position join applies.
+    while (entries.length % records.length !== 0) {
+      entries.push({ family: pick(["f1", "f2", "f3"]), model: pick(models) });
+    }
+  }
+  let trajectory = 0;
+  let stepIndex = 0;
+  const trace = entries.map(({ family, model }, index): TraceStep => {
+    if (features.layout === "solo") {
+      trajectory = index;
+      stepIndex = 0;
+    } else if (features.layout === "positional") {
+      trajectory = Math.floor(index / records.length);
+      stepIndex = index % records.length;
+    } else if (index > 0 && random() < 0.5) {
+      trajectory += 1;
+      stepIndex = 0;
+    } else if (index > 0) {
+      stepIndex += 1;
+    }
+    return {
+      ...(family === undefined ? {} : { family }),
+      model,
+      trajectoryId: `t${trajectory}`,
+      stepIndex,
+    };
+  });
+  return { records, trace };
+}
+
+function swarmCheck(seed: number) {
+  const { records, trace } = swarmArrangement(seed);
+  return checkArrangement(
+    records,
+    trace,
+    `swarm seed ${seed}: ${JSON.stringify(
+      records.map(({ stepId, currentModel, traceKey, traceKeyFromCaller }) => ({
+        stepId,
+        currentModel,
+        traceKey,
+        traceKeyFromCaller,
+      })),
+    )} ${JSON.stringify(trace)}`,
+  );
+}
+
+describe("caller-key reconcile pass, swarm", () => {
+  it.each(swarmBatches)(
+    "swarm: random arrangements keep the exhaustive oracle (seeds $first to $last)",
+    ({ first, last }) => {
+      const failures: string[] = [];
+      for (let seed = first; seed <= last && failures.length < 5; seed += 1) {
+        failures.push(...swarmCheck(seed).failures.slice(0, 1));
+      }
+      expect(failures).toEqual([]);
+    },
+  );
+
+  // Guards against a generator that stops producing the cases the oracle is about. A family
+  // left alone that protects a caller site comes up in about one seed in two hundred, so this
+  // counts over more seeds than the default run checks; each seed takes well under a millisecond.
+  it("swarm: the first 1000 seeds reach every outcome", () => {
+    const reached: Record<string, number> = {};
+    const failures: string[] = [];
+    for (let seed = 1; seed <= 1000; seed += 1) {
+      const checked = swarmCheck(seed);
+      failures.push(...checked.failures.slice(0, 1));
+      for (const [outcome, hit] of Object.entries(checked.reach)) {
+        reached[outcome] = (reached[outcome] ?? 0) + (hit ? 1 : 0);
+      }
+    }
+    expect(failures.slice(0, 5)).toEqual([]);
+    for (const [outcome, count] of Object.entries(reached)) {
+      expect(count, outcome).toBeGreaterThan(0);
+    }
   });
 });
