@@ -122,7 +122,7 @@
     },
     {
       "q": "Does my span data leave my machine?",
-      "a": "Only during the run: step inputs go to candidate models, and recorded outputs go to the judge, through the endpoint you configured, under your own key, the same shape of call your service already makes to a provider. An external evaluator, if you name one, receives what it scores. There is no rightmodeler server and no account; the span files stay on disk."
+      "a": "Only during the run: step inputs go to candidate models, and recorded outputs go to the judge, through the endpoint you configured, under your own key, the same shape of call your service already makes to a provider. For a candidate that costs more than the current model, the recorded request also goes to the judge, which is asked which answer it prefers for the request. An external evaluator, if you name one, receives what it scores. There is no rightmodeler server and no account; the span files stay on disk."
     },
     {
       "q": "Will it always find savings?",

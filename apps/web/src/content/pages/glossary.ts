@@ -21,7 +21,11 @@ rightmodeler validates only swaps to cheaper or newer models. A swap is safe, in
 
 ### Swap candidate
 
-A cheaper model shortlisted for one step, from your provider's live catalog or named with --candidate, and replayed on that step's recorded inputs. It must cost less than the recorded model, even when you name it. Clearing every gate is evidence of agreement with what you shipped, not ground-truth correctness.
+A cheaper or newer model shortlisted for one step, from your provider's live catalog or named with --candidate, and replayed on that step's recorded inputs. One that costs more than the current model at list price is a report-only candidate. Clearing every gate is evidence of agreement with what you shipped, not ground-truth correctness.
+
+### Report-only candidate
+
+A candidate whose list price is above the current model's, named with --candidate or admitted to the shortlist by --include-newer. It is replayed, judged and reported like any other candidate, and apply does not open a pull request for it, even when it clears every release gate: a person makes that change by hand. A candidate at the same list price is not report only.
 
 ### Model downgrade
 

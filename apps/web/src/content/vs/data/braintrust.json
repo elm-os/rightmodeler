@@ -90,7 +90,7 @@
         {
           "scenario": "A new frontier model just launched and you want to know what it does to your agent.",
           "winner": "both",
-          "why": "Braintrust's Loop and playground can test the new model against the datasets and scorers you maintain, measured against your defined bar. rightmodeler tests it only where it costs less than the model a step runs today: name it with --candidate and it replays those steps against your shipped outputs and tells you where it holds up. Where the new model costs more, the question stays with Braintrust. Different evidence, and both are legitimate."
+          "why": "Braintrust's Loop and playground can test the new model against the datasets and scorers you maintain, measured against your defined bar. rightmodeler tests it on your recorded steps: name it with --candidate and it replays those steps against your shipped outputs and tells you where it holds up. Models you name with --candidate are tested at any price. One that costs more than the current model at list price is report only: the report shows its evidence, and apply does not open a pull request for it. Different evidence, and both are legitimate."
         }
       ]
     },

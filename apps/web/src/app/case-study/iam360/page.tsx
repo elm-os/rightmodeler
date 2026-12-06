@@ -358,8 +358,9 @@ export default function Iam360CaseStudyPage() {
           <P>
             This is what the engagement produced: a model for every job, with
             the flagship kept, and sometimes promoted, for the work that
-            deserves it. The rightmodeler CLI validates swaps to cheaper models;
-            reasoning-effort settings and upgrades to pricier models are outside
+            deserves it. The rightmodeler CLI validates swaps to cheaper or
+            newer models, and reports a candidate that costs more without
+            opening a pull request for it; reasoning-effort settings are outside
             what it validates today.
           </P>
           <PullQuote>&ldquo;{study.testimonial.quote}&rdquo;</PullQuote>

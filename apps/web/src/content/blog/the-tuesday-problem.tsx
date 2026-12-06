@@ -148,12 +148,12 @@ export function Body() {
       </P>
 
       <P>
-        For now, rightmodeler validates swaps to cheaper models only; an
-        upgrade, or a model at the same price, is still a call you make by hand.
-        A person also sets the policy, gives the agent the word before it
-        replays a new candidate, and is the only one who merges a draft pull
-        request. That part is deliberate: autonomy is earned with evidence, and
-        validation is how rightmodeler earns it.
+        For now, a candidate that costs more than the current model is report
+        only: rightmodeler replays, judges and reports it, and the change is
+        still a call you make by hand. A person also sets the policy, gives the
+        agent the word before it replays a new candidate, and is the only one
+        who merges a draft pull request. That part is deliberate: autonomy is
+        earned with evidence, and validation is how rightmodeler earns it.
       </P>
 
       <P>
@@ -213,7 +213,7 @@ And when no candidate clears every gate, there is no pull request. When the evid
 
 The engine is the [rightmodeler CLI](https://github.com/elm-os/rightmodeler): it runs the same replay-and-judge loop on your own traces today, one command to start, and a skill lets your coding agent drive it. The agent takes that loop and gives it a calendar: the weekly catalog and price check, a daily drift check on new traces whose proposals a person approves, one regression replay for each merged swap set, and follow-up on swap pull requests as review and CI report back. It lives in the same MIT-licensed repository, and you can self-host it; the hosted version has a waitlist on [the agent page](https://www.rightmodeler.com/agent), and we will send one note when it opens.
 
-For now, rightmodeler validates swaps to cheaper models only; an upgrade, or a model at the same price, is still a call you make by hand. A person also sets the policy, gives the agent the word before it replays a new candidate, and is the only one who merges a draft pull request. That part is deliberate: autonomy is earned with evidence, and validation is how rightmodeler earns it.
+For now, a candidate that costs more than the current model is report only: rightmodeler replays, judges and reports it, and the change is still a call you make by hand. A person also sets the policy, gives the agent the word before it replays a new candidate, and is the only one who merges a draft pull request. That part is deliberate: autonomy is earned with evidence, and validation is how rightmodeler earns it.
 
 Next Tuesday, when the group chat asks whether you are switching, nobody has to find two spare days. Give the agent the word, and the answer comes back as a draft pull request with the receipts attached, or as a report that says why not. Today, the final yes stays yours.
 

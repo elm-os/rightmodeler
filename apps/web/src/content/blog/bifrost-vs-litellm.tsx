@@ -505,9 +505,10 @@ export function Body() {
           <Strong>Catalog.</Strong> rightmodeler shortlists a candidate only
           when it has a per-token price, a context window at least as large as
           the step&rsquo;s observed tokens, and support for what the step sends,
-          and is strictly cheaper than the current model. Prices come from the
-          catalog, or from LiteLLM&rsquo;s GET /model/info on the same host when
-          the catalog carries none. Hermetic stub test: in{" "}
+          and, unless --include-newer admits a newer model at any price, is
+          strictly cheaper than the current model. Prices come from the catalog,
+          or from LiteLLM&rsquo;s GET /model/info on the same host when the
+          catalog carries none. Hermetic stub test: in{" "}
           <A href="https://github.com/elm-os/rightmodeler/blob/27e877e1bed77a6fcf6e8ae8a879ba995dfb0355/harness/packages/replay/src/index.test.ts#L608-L670">
             index.test.ts
           </A>
@@ -721,7 +722,7 @@ Bifrost is also a trace source. rightmodeler reads its log export, one GET /api/
 
 A LiteLLM proxy is a supported replay route: point --base-url at the proxy's /v1 root and --api-key-env at the variable holding a virtual key, and the replays and the judge run through the gateway you already operate, on your own keys and budgets. The [LiteLLM setup guide](https://www.rightmodeler.com/integrations/litellm) has the commands. The checklist here is about making the proxy's answers mean what they say.
 
-- **Catalog.** rightmodeler shortlists a candidate only when it has a per-token price, a context window at least as large as the step's observed tokens, and support for what the step sends, and is strictly cheaper than the current model. Prices come from the catalog, or from LiteLLM's GET /model/info on the same host when the catalog carries none. Hermetic stub test: in [index.test.ts](https://github.com/elm-os/rightmodeler/blob/27e877e1bed77a6fcf6e8ae8a879ba995dfb0355/harness/packages/replay/src/index.test.ts#L608-L670), a stubbed /model/info response fills an unpriced catalog, and a failed request leaves it unpriced with a catalog_pricing_unavailable warning. Context windows and capability flags come from the catalog too, and LiteLLM's /v1/models lists ids only, so pass --catalog-reference with the upstream's public model list and name each replay group by its upstream id, such as openai/gpt-4o-mini, so the entries join.
+- **Catalog.** rightmodeler shortlists a candidate only when it has a per-token price, a context window at least as large as the step's observed tokens, and support for what the step sends, and, unless --include-newer admits a newer model at any price, is strictly cheaper than the current model. Prices come from the catalog, or from LiteLLM's GET /model/info on the same host when the catalog carries none. Hermetic stub test: in [index.test.ts](https://github.com/elm-os/rightmodeler/blob/27e877e1bed77a6fcf6e8ae8a879ba995dfb0355/harness/packages/replay/src/index.test.ts#L608-L670), a stubbed /model/info response fills an unpriced catalog, and a failed request leaves it unpriced with a catalog_pricing_unavailable warning. Context windows and capability flags come from the catalog too, and LiteLLM's /v1/models lists ids only, so pass --catalog-reference with the upstream's public model list and name each replay group by its upstream id, such as openai/gpt-4o-mini, so the entries join.
 - **Served model.** rightmodeler checks the model a response body names. [LiteLLM's response-header docs](https://docs.litellm.ai/docs/proxy/response_headers) say the body model is often restamped to the name the client called, with the deployment that answered in x-litellm-model-id and fallbacks counted in x-litellm-attempted-fallbacks. Give each replay model a group of its own with a single deployment, no fallbacks and no alias, and the name in the body is the model that answered.
 - **Cost.** LiteLLM reports its calculated cost for each call in the x-litellm-response-cost header. rightmodeler takes a billed cost from the response body when one is there; otherwise it prices the call from catalog prices and token counts and labels the figure an estimate in its ledger.
 - **Request changes and cache.** Leave drop_params and caching off for replay groups, so an unsupported parameter fails loudly instead of disappearing and every answer is a fresh call to the candidate.

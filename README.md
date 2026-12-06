@@ -22,9 +22,13 @@ your provider's live catalog, and has a judge from a different vendor, or your o
 evaluator, grade every answer against the output you accepted. Replay sends recorded text
 conversations: cases whose conversation carries tool calls, tool definitions or non-text
 parts are left out of the replay sample today, and the run says how many. It abstains
-when the evidence is thin. When a swap clears every release gate, `rightmodeler apply`
-opens a draft pull request that changes only model identifiers, with the evidence
-attached, for you to review and merge.
+when the evidence is thin. By default it tries only models that cost less than the
+current one; models you name with `--candidate` are tested at any price, and
+`--include-newer` adds newer models at any price. A candidate that costs more than the
+current model at list price is report only: the report shows its evidence, and `apply`
+does not open a pull request for it. When a swap clears every release gate and does not
+cost more, `rightmodeler apply` opens a draft pull request that changes only model
+identifiers, with the evidence attached, for you to review and merge.
 
 It runs offline beside your app, on your machine or in CI, never in your app's request
 path. It is open source under the MIT license, with no rightmodeler account, no
@@ -148,9 +152,10 @@ Any model provider or gateway works when it meets this contract:
 - **`--base-url`** is its OpenAI-compatible root, usually ending in `/v1`. rightmodeler
   reads `GET <base-url>/models` and sends `POST <base-url>/chat/completions`.
 - **The catalog** lists the model your traces recorded (a bare `gpt-4o-mini` also
-  matches `openai/gpt-4o-mini`, unless two vendors list it), prices cheaper text models
-  to try as candidates (by default those released in the last 90 days, or the ones you
-  name with `--candidate <id>`), and prices a judge model from a vendor other than both
+  matches `openai/gpt-4o-mini`, unless two vendors list it), prices the text models to
+  try as candidates (by default cheaper ones released in the last 90 days, newer ones at
+  any price with `--include-newer`, or the ones you name with `--candidate <id>`), and
+  prices a judge model from a vendor other than both
   the current model's and the candidate's. When your own evaluator grades the replays,
   the judge serves only as its fallback and for Mode B confirmation.
 - **A catalog without prices** takes `--catalog-reference <url-or-path>`, a priced
@@ -174,7 +179,9 @@ every pricing source, and `npx rightmodeler docs gateways` what a gateway route 
 rightmodeler reads the traces your stack already records, such as OpenTelemetry GenAI
 spans, exports from tracing and evaluation platforms, gateway request logs and
 coding-agent sessions. It detects the format from the content, and every replayed call
-needs its recorded token usage.
+needs its recorded token usage. A gateway whose request logs hold no prompts, such as
+Vercel AI Gateway's per Vercel's docs, is not a trace source: pass the telemetry your
+app recorded instead.
 
 - `--traces <path>` takes a file or a directory. Every trace file in a directory must
   use the same format.
@@ -188,6 +195,10 @@ needs its recorded token usage.
   traces onto disk. If your app records none yet, the
   [OpenAI SDK page](https://www.rightmodeler.com/integrations/openai-sdk) shows a
   JSONL log you can write yourself.
+- If your app does not record prompts, write reference cases: test inputs run through
+  your own prompt builders, each with an output your team accepts, in that JSONL shape.
+  A verdict on them measures agreement with the outputs in that file.
+  `npx rightmodeler docs reference-cases` covers the format and how many cases to write.
 
 ## What you get
 
@@ -203,20 +214,22 @@ rightmodeler groups the traced calls into families, the calls that do one job su
 summarizing an article. `report.md` has one row per family and the evidence behind
 each decision, which is one of:
 
-| Decision                  | Meaning                                                                                                                                              |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `recommend`               | The cheaper model cleared every release gate on held-out cases, and needed no confirmation or passed it. `apply` acts on these.                      |
-| `recommend (gated)`       | The verdict favored the swap, but held-out selection or a release gate failed.                                                                       |
-| `recommend (unconfirmed)` | The step feeds a later model-written step, so the swap waits for [Mode B confirmation](#mode-b-confirmation).                                        |
-| `reject`                  | [Mode B confirmation](#mode-b-confirmation) traced a downstream failure to the swap.                                                                 |
-| `abstain`                 | The evidence is too thin or unusable. The report names the reason.                                                                                   |
-| `inconclusive`            | The evidence is complete, but the cheaper model's worst-case quality falls short of the quality floor, so the swap does not clear the release gates. |
+| Decision                  | Meaning                                                                                                                                          |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `recommend`               | The candidate cleared every release gate on held-out cases, and needed no confirmation or passed it. `apply` acts on these.                      |
+| `recommend (report only)` | The candidate cleared every release gate but costs more than the recorded model at list price. `apply` does not open a pull request for it.      |
+| `recommend (gated)`       | The verdict favored the swap, but held-out selection or a release gate failed.                                                                   |
+| `recommend (unconfirmed)` | The step feeds a later model-written step, so the swap waits for [Mode B confirmation](#mode-b-confirmation).                                    |
+| `reject`                  | [Mode B confirmation](#mode-b-confirmation) traced a downstream failure to the swap.                                                             |
+| `abstain`                 | The evidence is too thin or unusable. The report names the reason.                                                                               |
+| `inconclusive`            | The evidence is complete, but the candidate's worst-case quality falls short of the quality floor, so the swap does not clear the release gates. |
 
 For scripts, `--output json` or `jsonl` ends with one result object holding the
 verdicts and the report path, `npx rightmodeler report --output json` prints the full
 report and `npx rightmodeler status` summarizes the store. Exit code 1 from `init` or
 `report` means an actionable recommendation and is a success, 2 means the run needs
-input and 3 that it hit the spend cap; `npx rightmodeler docs exit-codes` has the rest.
+input and 3 that it hit the spend cap. A run whose only recommendations are report only
+exits 0, and its result sets `reportOnlyExists`; `npx rightmodeler docs exit-codes` has the rest.
 
 ## What leaves your machine
 
@@ -226,8 +239,8 @@ input and 3 that it hit the spend cap; `npx rightmodeler docs exit-codes` has th
   `--catalog-reference` list without it; on a plan route, the CLI's own model list and
   a public price list read without a key. No model is called.
 - **Replay and Mode B confirmation:** the scrubbed recorded conversations, and the
-  judge's inputs (the task, the recorded output and the candidate's), go to your
-  endpoint, or on a plan route to that vendor through its CLI. During Mode B, your
+  judge's inputs (the task, the recorded output and the candidate's; for a candidate
+  that costs more, the recorded request too), go to your endpoint, or on a plan route to that vendor through its CLI. During Mode B, your
   app's model calls go there too, and its other calls go wherever your app sends them.
 - **Feedback through the coding-agent skill:** nothing unless you say yes. The agent
   first shows you the exact text it would send to rightmodeler.com, which the skill
@@ -258,7 +271,9 @@ npx rightmodeler rollback --owner <owner> --pr <number> --github-token-env GITHU
 
 - `apply` opens a draft pull request that changes model identifiers only, with the
   evidence for each swap in its body. rightmodeler never merges: a person reviews and
-  merges.
+  merges. It leaves out a family shown as `recommend (report only)`, and refuses with
+  `candidate_costs_more` when every recommended family is report only; edit that model
+  identifier by hand.
 - These commands act on `<owner>/<name>` on GitHub, where `<name>` defaults to this
   directory's name; pass `--github-repo <name>` when it differs.
   `npx rightmodeler docs github` covers the tokens, preconditions and refusals.
@@ -305,7 +320,9 @@ Then invoke `rightmodeler` in your coding agent. The skill is a runbook over the
 CLI: it asks for what it does not know (the repository, the trace path, the base URL,
 the name of the variable that holds your key and the spend cap), runs the pipeline,
 presents each family's verdict and opens the pull request. It never asks for the key's
-value and never merges.
+value and never merges. Every command checks the installed copies of the skill, and
+one that predates the CLI gives a `skill_outdated` warning: rerun the install command
+above, with `--global` for a copy in your home folder.
 
 ## Self-hosted agent
 
@@ -315,7 +332,7 @@ check that flags cheaper new or repriced models, a daily drift check on new trac
 proposals a person approves, and one regression replay for each merged swap set, and it
 follows up on swap pull requests as review and CI report back. On your word it replays a
 new candidate; once a replay clears every gate, it opens the draft pull request with the
-evidence attached. It never merges and carries no merge capability. Collaborators can also
+evidence attached, unless the candidate costs more, which it only reports. It never merges and carries no merge capability. Collaborators can also
 hand it work by mentioning its GitHub App.
 
 A person sets the policy (the quality floor, which models are allowed, an optional spend

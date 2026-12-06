@@ -122,11 +122,11 @@
     },
     {
       "q": "Which candidate models does it try?",
-      "a": "Models from the live catalog of whichever OpenAI-compatible endpoint you pass with --base-url: cheaper than the incumbent, capable of what the step needs and, by default, released in the last 90 days; models you name with --candidate are tried instead, whatever their release date, but they too must be cheaper than the incumbent. Zero-priced models are left out unless you pass --include-free, and the built-in judge is chosen from a family that is neither the candidate's nor the reference's."
+      "a": "Models from the live catalog of whichever OpenAI-compatible endpoint you pass with --base-url: cheaper than the incumbent by default, or, with --include-newer, newer models at any price; capable of what the step needs; and, by default, released in the last 90 days. Models you name with --candidate are tried instead, whatever their release date, and are tested at any price. One that costs more than the current model at list price is report only: the report shows its evidence, and apply does not open a pull request for it. Zero-priced models are left out unless you pass --include-free, and the built-in judge is chosen from a family that is neither the candidate's nor the reference's."
     },
     {
       "q": "Does my trace data leave my machine?",
-      "a": "Replays send step inputs to candidate models through the endpoint you configured, under your own key, the same shape of call your agent already makes, and the built-in judge receives the recorded and candidate outputs through the same endpoint. There is no rightmodeler server, and LangSmith is contacted only by the evaluator or corpus-import commands when you choose them."
+      "a": "Replays send step inputs to candidate models through the endpoint you configured, under your own key, the same shape of call your agent already makes, and the built-in judge receives the recorded and candidate outputs through the same endpoint. For a candidate that costs more than the current model, the recorded request also goes to the judge, which is asked which answer it prefers for the request. There is no rightmodeler server, and LangSmith is contacted only by the evaluator or corpus-import commands when you choose them."
     },
     {
       "q": "Will it always find savings?",

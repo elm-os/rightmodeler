@@ -81,7 +81,7 @@ projected from the 20-query evaluation · current Standard pricing
 
 The mechanics are simple. Current Standard pricing puts Terra at $2.50 per million input tokens and $15 per million output tokens, while Luna runs $1 and $6. Every routine call that Luna handles at a fraction of Terra's price, at equal measured quality, is margin recovered.
 
-This is what the engagement produced: not one cheaper model everywhere, but a model for each workload. Eleven workloads, each on the smallest model and reasoning effort that met its configured benchmark bar, with Terra and Sol kept for the work that deserves them. The rightmodeler CLI validates swaps to cheaper models; reasoning-effort settings and upgrades to pricier models are outside what it validates today.
+This is what the engagement produced: not one cheaper model everywhere, but a model for each workload. Eleven workloads, each on the smallest model and reasoning effort that met its configured benchmark bar, with Terra and Sol kept for the work that deserves them. The rightmodeler CLI validates swaps to cheaper or newer models, and reports a candidate that costs more without opening a pull request for it; reasoning-effort settings are outside what it validates today.
 
 > "rightmodeler took AI Assist from brute force to precision routing. Costs fell 70.8%, responses got twice as fast, and quality held at 100%, measured, not assumed."
 

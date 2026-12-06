@@ -54,7 +54,7 @@
     },
     {
       "title": "Keep Modaic on its own job today",
-      "body": "No wiring is needed to use both. Modaic keeps making and calibrating the decisions your product runs; rightmodeler validates swaps to cheaper or newer models for each step of your agent, offline, and opens each one that clears every release gate as a draft pull request."
+      "body": "No wiring is needed to use both. Modaic keeps making and calibrating the decisions your product runs; rightmodeler validates swaps to cheaper or newer models for each step of your agent, offline, and opens each one that clears every release gate, and does not cost more, as a draft pull request."
     },
     {
       "title": "See which judge graded a swap",
@@ -72,6 +72,10 @@
     {
       "q": "Can I use Modaic with rightmodeler today?",
       "a": "Side by side, yes; as an evaluator, no. The CLI has no Modaic evaluator yet. Modaic can keep running the decisions it calibrates while rightmodeler validates cheaper or newer models for your agent offline. To grade replays today, use the built-in judge or pass --evaluator braintrust, langfuse, langsmith, or promptfoo."
+    },
+    {
+      "q": "Which file do I pass with --traces?",
+      "a": "The model calls your app already recorded, in any format on the integrations hub, such as OpenTelemetry GenAI spans, AI SDK telemetry exported as OTLP JSON, a LangSmith or Langfuse export, or a JSONL log you write in the shape the OpenAI SDK page shows. rightmodeler detects the format from the content, every file in a --traces directory must use the same one, and each replayed call needs its prompt, output and token usage. Modaic is a planned evaluator here, not the trace source."
     },
     {
       "q": "Why Modaic's hosted API and not its open-source SDK?",

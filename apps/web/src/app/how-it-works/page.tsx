@@ -73,6 +73,14 @@ const FAQ: FaqItem[] = [
     a: `${TRACE_SOURCES.length} formats, autodetected: ${TRACE_SOURCES.slice(0, -1).join(", ")}, and ${TRACE_SOURCES.at(-1)}. rightmodeler folds them all into one per-step schema, so you point it at the traces you already emit, with no new instrumentation.`,
   },
   {
+    q: "My app does not record prompts. Can I still use rightmodeler?",
+    a: "Yes, on reference cases: test inputs run through your own prompt builders, each with an output your team accepts. Write them one per line as the JSONL log the OpenAI SDK integration page describes, with the token usage the provider reported, and set each case's name to its call's literal telemetry functionId, so it binds to that call site. A verdict on reference cases measures agreement with the outputs in that file, so it is only as good as the inputs you chose and the outputs you accepted. Run \"npx rightmodeler docs reference-cases\" for the file format and how many cases to write.",
+  },
+  {
+    q: "Can rightmodeler test a newer model that costs more?",
+    a: "Yes. Name it with --candidate, or pass --include-newer so the automatic shortlist admits newer models at any price. A candidate that costs more than the current model at list price is report only: the report shows how it did against the outputs you accepted, and apply does not open a pull request for it. When the built-in judge grades, the report also shows, on the cases where its answer was not judged equivalent to the recorded one, which answer the judge preferred. That is the judge's opinion, shown for context, and it never counts toward a release gate.",
+  },
+  {
     q: "Does it touch production?",
     a: "No. It is built for production AI systems and validates on the traces your app already recorded, but it runs offline beside your app, on your machine or in CI, and produces a report, plus a draft pull request when a swap clears every gate. It never sits in your request path, routes live traffic, or adds latency; it is not a runtime gateway. Swaps that feed later model steps are confirmed by running your app in a sandbox, apart from production. That sandbox has ordinary network access, so point your app's tools at test fixtures, not production services.",
   },
@@ -115,7 +123,7 @@ function FirstRunTranscript() {
           <Ln />
           <Ln>
             How should rightmodeler call models? Replay sends your recorded
-            calls to cheaper models, and a judge model from another vendor
+            calls to candidate models, and a judge model from another vendor
             grades each answer.
           </Ln>
           <Ln>
