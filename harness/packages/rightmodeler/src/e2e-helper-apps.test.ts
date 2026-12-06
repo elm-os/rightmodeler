@@ -570,7 +570,8 @@ describe("helper apps on reference cases", () => {
     );
     const run = await initThroughReport(repo, traces);
 
-    // A family on two call sites needs cascade confirmation, which needs --modeb-config.
+    // A family on two call sites needs cascade confirmation, and a step map cannot name a
+    // derived step, so the blocker points at a literal functionId, not --modeb-config.
     expect(run.code, run.stderr).toBe(0);
     expect(run.warnings).toEqual(["caller_key_binding", "caller_key_binding"]);
     expect(run.callerKeyWarnings).toEqual([
@@ -588,7 +589,8 @@ describe("helper apps on reference cases", () => {
       "enrich-summary": "recommend (unconfirmed)",
       router: "recommend (unconfirmed)",
     });
-    const blocker = "Missing --modeb-config for cascade confirmation.";
+    const blocker =
+      "Sandbox confirmation cannot target a call site that takes its functionId from the caller. Give each call its own literal functionId to confirm this family.";
     expect(run.blockers).toEqual({
       "enrich-keywords": blocker,
       "enrich-summary": blocker,
@@ -599,6 +601,7 @@ describe("helper apps on reference cases", () => {
         `| ${family} | blocked | 0 |  |  |  |  | ${blocker} |`,
       );
     }
+    expect(run.report).not.toContain("--modeb-config");
     expect(
       run.scan.map(({ callSite, traceKeyFromCaller }) => [
         callSite.line,

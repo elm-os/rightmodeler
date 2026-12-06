@@ -114,7 +114,7 @@ Otherwise, for example when the model comes from the caller too (`model: gateway
 
 Limits:
 
-- When the app has two such calls and a family's cases reach both, the family is planned on both. Like a family on two call sites that share a literal functionId, it then needs confirmation and ends `recommend (unconfirmed)` with the blocker `Missing --modeb-config for cascade confirmation.` With `--modeb-config` no family gets a step of its own at such a call, because a step map names scanned call sites only.
+- When the app has two such calls and a family's cases reach both, the family is planned on both. Like a family on two call sites that share a literal functionId, it then needs confirmation. Without `--modeb-config` it ends `recommend (unconfirmed)` with the blocker `Sandbox confirmation cannot target a call site that takes its functionId from the caller. Give each call its own literal functionId to confirm this family.` With `--modeb-config` no family gets a step of its own at such a call, because a step map names scanned call sites only, so its families go back to `ambiguous_call_site_binding`.
 - A family that shares the call with a family that has two or more call sites of its own, or with cases that have no `name`, keeps the outcome it would have without the helper, usually `ambiguous_call_site_binding`. Give every call through the helper a functionId, and every case a `name`.
 - A functionId that starts with a literal, such as `"task-" + name`, is read as that literal (`task-`), so the call is not one that takes its functionId from its caller. Pass the whole functionId as one value.
 - A telemetry object held in a variable (`telemetry: options`) and a template literal without a substitution are not read.

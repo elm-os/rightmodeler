@@ -116,8 +116,11 @@ or a protected site, so a family keeps the outcome it had without the pass only 
 steps is rebound. The pass decides from the trace steps, while planning works on corpus cases: with
 an active corpus older than the traces, a site can look shared to the pass and not to planning, and
 such a family is rebound and replayed once under its new step. The pass does not run with
-`--modeb-config`, because a step map names scanned call sites only. `scan`, the call-site inventory
-and the report's code context list the helper once; `status` counts the derived steps, and `apply`
+`--modeb-config`, because a step map names scanned call sites only. So a family planned on derived
+steps that needs confirmation (one spread over two helpers) stays `recommend (unconfirmed)` with a
+blocker that asks for a literal functionId on each call, not for a step map, and with a step map
+its families go back to the outcome they had without the pass. `scan`, the call-site inventory and
+the report's code context list the helper once; `status` counts the derived steps, and `apply`
 never edits a derived step.
 
 ## 3. State

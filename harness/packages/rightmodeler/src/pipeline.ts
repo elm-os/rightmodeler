@@ -5458,14 +5458,21 @@ async function executeConfirm(
 
   if (needsConfirmation.size > 0 && context.modeBConfig === undefined) {
     for (const familyId of needsConfirmation) {
+      // A step map names scanned steps only, so --modeb-config would drop this family's
+      // derived steps instead of confirming them.
+      const callerKey =
+        plan.familyPlans.find((entry) => entry.familyId === familyId)
+          ?.binding === "caller_key";
       confirmations.set(familyId, {
         status: "blocked",
         runSetsUsed: 0,
         culprits: [],
         cascadeSeedStepId: null,
-        blocker: usesPlanRoute(context)
-          ? "Mode B confirmation runs only when candidates and the judge use the api route; measure this family with --base-url and pass --modeb-config to confirm it."
-          : "Missing --modeb-config for cascade confirmation.",
+        blocker: callerKey
+          ? "Sandbox confirmation cannot target a call site that takes its functionId from the caller. Give each call its own literal functionId to confirm this family."
+          : usesPlanRoute(context)
+            ? "Mode B confirmation runs only when candidates and the judge use the api route; measure this family with --base-url and pass --modeb-config to confirm it."
+            : "Missing --modeb-config for cascade confirmation.",
       });
     }
   } else if (needsConfirmation.size > 0) {

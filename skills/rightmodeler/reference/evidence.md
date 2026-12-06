@@ -74,8 +74,11 @@ The exported `ABSTAIN_REASONS` values are:
   family still lands here when it shares that call site with a family that has two or more call
   sites of its own, or with traced cases that have no family: give every call through the helper a
   `functionId`, and every reference case a `name`. Under `--modeb-config` no family gets such a
-  step, because the step map names scanned call sites only. A `functionId` that starts with a literal
-  (`"task-" + name`) is read as that literal; pass the whole `functionId` as one value.
+  step, because the step map names scanned call sites only; a family spread over two such call
+  sites then lands here. Such a family needs confirmation: without `--modeb-config` it stays
+  `recommend (unconfirmed)`, and its blocker asks for a literal `functionId` on each call, which is
+  the remedy. A `functionId` that starts with a literal (`"task-" + name`) is read as that literal;
+  pass the whole `functionId` as one value.
 - `unmatched_call_site_binding`: no scanned call site matches the family's traces (no call site
   pins the traced model and none carries its trace key), or its cases come from a published corpus
   whose traces were not ingested in this run. Replay is skipped before any spend. Point `--repo` at
