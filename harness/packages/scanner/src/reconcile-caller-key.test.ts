@@ -808,6 +808,15 @@ function swarmArrangement(seed: number): {
   const random = mulberry32(seed);
   const pick = <T>(values: readonly T[]): T =>
     values[Math.floor(random() * values.length)]!;
+  // A swap loop, so that a seed's arrangement does not depend on how the engine sorts.
+  const shuffled = <T>(values: readonly T[]): T[] => {
+    const copy = [...values];
+    for (let at = copy.length - 1; at > 0; at -= 1) {
+      const swap = Math.floor(random() * (at + 1));
+      [copy[at], copy[swap]] = [copy[swap]!, copy[at]!];
+    }
+    return copy;
+  };
   const features = {
     secondLiteral: random() < 0.5,
     nullModels: random() < 0.5,
@@ -826,7 +835,7 @@ function swarmArrangement(seed: number): {
   // The position join needs every record without a model.
   const positional = features.layout === "positional";
   // Distinct models let the model join match a step to one record.
-  const unused = [...known].sort(() => random() - 0.5);
+  const unused = shuffled(known);
   const records = Array.from({ length: 1 + Math.floor(random() * 6) }, () => {
     const roll = random();
     const kind: RecordKind =
@@ -850,18 +859,17 @@ function swarmArrangement(seed: number): {
   );
   const models = features.unknownModel ? [...known, "o"] : known;
   const entries: { family: string | undefined; model: string }[] = [];
-  const active = ["k", "j", "f1", "f2", "f3"]
-    .sort(() => random() - 0.5)
-    .slice(0, features.twoFamilies ? 2 : 5);
+  const active = shuffled(["k", "j", "f1", "f2", "f3"]).slice(
+    0,
+    features.twoFamilies ? 2 : 5,
+  );
   for (const [at, family] of active.entries()) {
     // With affinity a family cycles through one to three models of its own, so it can have
     // call sites of its own. A spread family runs every model.
     const spread = features.spreadFamily && at === 0;
     const own = spread
       ? known
-      : [...models]
-          .sort(() => random() - 0.5)
-          .slice(0, 1 + Math.floor(random() * 3));
+      : shuffled(models).slice(0, 1 + Math.floor(random() * 3));
     const count = spread ? known.length : Math.floor(random() * 5);
     for (let index = 0; index < count; index += 1) {
       entries.push({
@@ -879,19 +887,16 @@ function swarmArrangement(seed: number): {
   if (entries.length === 0) {
     entries.push({ family: pick(["f1", "f2"]), model: pick(models) });
   }
-  for (let at = entries.length - 1; at > 0; at -= 1) {
-    const swap = Math.floor(random() * (at + 1));
-    [entries[at], entries[swap]] = [entries[swap]!, entries[at]!];
-  }
+  const steps = shuffled(entries);
   if (positional) {
     // Whole trajectories, one step per record, so the position join applies.
-    while (entries.length % records.length !== 0) {
-      entries.push({ family: pick(["f1", "f2", "f3"]), model: pick(models) });
+    while (steps.length % records.length !== 0) {
+      steps.push({ family: pick(["f1", "f2", "f3"]), model: pick(models) });
     }
   }
   let trajectory = 0;
   let stepIndex = 0;
-  const trace = entries.map(({ family, model }, index): TraceStep => {
+  const trace = steps.map(({ family, model }, index): TraceStep => {
     if (features.layout === "solo") {
       trajectory = index;
       stepIndex = 0;
