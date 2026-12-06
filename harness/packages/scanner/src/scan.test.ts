@@ -388,6 +388,23 @@ describe("scan", () => {
     );
   });
 
+  // A known limit: a functionId that starts with a literal is read as that literal, so the
+  // call is a literal key site and never takes its functionId from the caller.
+  it("reads a concatenated functionId as its leading literal and does not flag it", async () => {
+    const [record, ...others] = await scanSource(
+      [
+        'import { generateText } from "ai";',
+        "export async function call(prompt, name) {",
+        '  return generateText({ model: "acme/large-1", prompt, telemetry: { functionId: "task-" + name } });',
+        "}",
+      ].join("\n"),
+    );
+
+    expect(others).toEqual([]);
+    expect(record!.traceKey).toBe("task-");
+    expect("traceKeyFromCaller" in record!).toBe(false);
+  });
+
   it("adds the tool_choice requirement when a call sets a tool choice", async () => {
     const records = await scanSource(
       [
