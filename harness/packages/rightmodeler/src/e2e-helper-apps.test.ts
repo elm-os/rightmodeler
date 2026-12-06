@@ -152,7 +152,11 @@ async function initThroughReport(repo: string, traces: string) {
     await stub.close();
   }
   const output = JSON.parse(result.stdout) as {
-    familyOutcomes: Array<{ familyId: string; decisionDisplay: string }>;
+    familyOutcomes: Array<{
+      familyId: string;
+      decisionDisplay: string;
+      confirmation?: { blocker?: string };
+    }>;
     verdicts: Array<{
       familyId: string;
       decision: string;
@@ -184,6 +188,12 @@ async function initThroughReport(repo: string, traces: string) {
       output.familyOutcomes.map(({ familyId, decisionDisplay }) => [
         familyId,
         decisionDisplay,
+      ]),
+    ),
+    blockers: Object.fromEntries(
+      output.familyOutcomes.map(({ familyId, confirmation }) => [
+        familyId,
+        confirmation?.blocker,
       ]),
     ),
     verdicts: output.verdicts,
@@ -578,6 +588,17 @@ describe("helper apps on reference cases", () => {
       "enrich-summary": "recommend (unconfirmed)",
       router: "recommend (unconfirmed)",
     });
+    const blocker = "Missing --modeb-config for cascade confirmation.";
+    expect(run.blockers).toEqual({
+      "enrich-keywords": blocker,
+      "enrich-summary": blocker,
+      router: blocker,
+    });
+    for (const family of textFamilies) {
+      expect(run.report).toContain(
+        `| ${family} | blocked | 0 |  |  |  |  | ${blocker} |`,
+      );
+    }
     expect(
       run.scan.map(({ callSite, traceKeyFromCaller }) => [
         callSite.line,
