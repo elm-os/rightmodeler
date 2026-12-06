@@ -21,6 +21,9 @@ export interface SwapRequest {
     readonly stepRecord: StepRecord;
     readonly families: readonly string[];
   };
+  // The written model is not in the provider catalog and replay used the model the traces
+  // ran, so the written value is a key into something else and is never edited.
+  readonly currentModelFromTraces?: true;
 }
 
 export interface SwapDiffHunk {
@@ -531,6 +534,10 @@ export function buildSwapDiff({
         break;
       }
       const { candidate, calls } = fresh;
+      if (swap.currentModelFromTraces === true) {
+        failure = { path, reason: "model_outside_call", line: candidate.line };
+        break;
+      }
       // A derived step is one family at a call that serves every family whose functionId
       // reaches it, so the swap is never written there.
       if (swap.callerSite !== undefined) {

@@ -86,6 +86,7 @@ import {
   replayModeA,
   replayPreferences,
   resolveCurrentModel,
+  resolveStepModel,
   roundUsd,
   shortlist,
   toWireMessages,
@@ -351,6 +352,7 @@ const replayPlanStepSchema = z.strictObject({
   stepId: z.string().min(1),
   evidenceQuestionId: z.string().min(1),
   currentModel: z.string().min(1).nullable(),
+  tracedModel: z.string().min(1).optional(),
   needsTools: z.boolean(),
   needsStructuredOutput: z.boolean(),
   observedContextTokens: z.number().int().nonnegative(),
@@ -434,6 +436,7 @@ const replayOutputSchema = z.strictObject({
       droppedByOutputCeiling: z.number().int().nonnegative().default(0),
       droppedByReleaseWindow: z.number().int().nonnegative().default(0),
       resolvedCurrentModelId: z.string().min(1).optional(),
+      currentModelSource: z.literal("traces").optional(),
       namedCandidatesLeftOut: z
         .array(
           z.strictObject({
@@ -1201,7 +1204,7 @@ export async function estimateReplay(options: PipelineOptions): Promise<
           emptiedByWindow: new Set<string>(),
         };
   const candidates = dropJudgeVendorCandidates(context, selection.shortlists);
-  reportShortlistAbstentions(context, plan, candidates);
+  await reportShortlistAbstentions(context, plan, candidates);
   assertPricedCandidates(routes.candidates.label, candidates);
   reportCandidateSelection(
     context,
@@ -2072,6 +2075,11 @@ async function prepareApply(context: PipelineContext): Promise<{
       .map(({ family }) => family)
       .sort(compareText),
   });
+  const tracedStepIds = new Set(
+    replay.candidates.flatMap(({ stepId, currentModelSource }) =>
+      currentModelSource === "traces" ? [stepId] : [],
+    ),
+  );
   const verdicts: ApplyVerdict[] = families.map((family) => {
     const familyRecords = plan.steps
       .filter(({ family: familyId }) => familyId === family.familyId)
@@ -2092,6 +2100,9 @@ async function prepareApply(context: PipelineContext): Promise<{
             ...(stepRecord.callerKeyOf === undefined
               ? {}
               : { callerSite: callerSite(stepRecord.callerKeyOf) }),
+            ...(tracedStepIds.has(stepRecord.stepId)
+              ? { currentModelFromTraces: true as const }
+              : {}),
           }));
     const radius = radii.find(({ familyId }) => familyId === family.familyId);
     if (radius === undefined) {
@@ -3529,6 +3540,7 @@ async function executeShortlist(
       stepIds.map((stepId) => [stepId, 0] as const),
     );
     const recordedMaxOutputTokens = new Map<string, number>();
+    const tracedModels = new Map<string, Set<string>>();
     for (const split of ["shortlist", "holdout"] as const) {
       familyCases
         .filter((corpusCase) => corpusCase.split === split)
@@ -3570,6 +3582,12 @@ async function executeShortlist(
               corpusCase.observation?.usage?.outputTokens ?? 0,
             ),
           );
+          tracedModels.set(
+            step.stepId,
+            (tracedModels.get(step.stepId) ?? new Set()).add(
+              corpusCase.content.model,
+            ),
+          );
           cases.push(replayCase);
         });
     }
@@ -3577,11 +3595,20 @@ async function executeShortlist(
       const record = assignedRecords.find(
         (candidate) => candidate.stepId === stepId,
       )!;
+      // The one model every case placed here ran, when the code writes another one: replay
+      // falls back to it when the written model is a lookup key the catalog does not know.
+      const [tracedModel, ...others] = tracedModels.get(stepId) ?? [];
       steps.push({
         family,
         stepId,
         evidenceQuestionId,
         currentModel: record.currentModel,
+        ...(tracedModel === undefined ||
+        others.length > 0 ||
+        record.currentModel === null ||
+        tracedModel === record.currentModel
+          ? {}
+          : { tracedModel }),
         needsTools: record.capabilityRequirements.includes("tools"),
         needsStructuredOutput:
           record.capabilityRequirements.includes("structured_output"),
@@ -3997,22 +4024,36 @@ function dropJudgeVendorCandidates(
   return kept;
 }
 
-function reportShortlistAbstentions(
+async function reportShortlistAbstentions(
   context: PipelineContext,
   plan: z.infer<typeof replayPlanSchema>,
   candidates: readonly StepShortlist[],
-): void {
+): Promise<void> {
+  // The call site is named only for a model the traces stand in for.
+  const records = candidates.some(
+    ({ currentModelSource }) => currentModelSource === "traces",
+  )
+    ? (await loadReconcile(context)).records
+    : [];
   const warned = new Set<string>();
   for (const assignment of candidates) {
     const step = plan.steps.find(({ stepId }) => stepId === assignment.stepId)!;
+    const callSite = records.find(
+      ({ stepId }) => stepId === assignment.stepId,
+    )?.callSite;
     const warning =
       assignment.abstention === undefined
-        ? assignment.resolvedCurrentModelId === undefined
-          ? undefined
-          : {
-              code: "shortlist_current_model_resolved",
-              message: `Family ${step.family}: recorded model ${step.currentModel} resolved to catalog model ${assignment.resolvedCurrentModelId}`,
+        ? assignment.currentModelSource === "traces"
+          ? {
+              code: "scanned_model_not_in_catalog",
+              message: `Family ${step.family}: the model written at ${callSite!.path}:${callSite!.line} (${step.currentModel}) is not in the provider catalog. The recorded cases ran ${step.tracedModel}, which is used as the current model. apply will not edit this call.`,
             }
+          : assignment.resolvedCurrentModelId === undefined
+            ? undefined
+            : {
+                code: "shortlist_current_model_resolved",
+                message: `Family ${step.family}: recorded model ${step.currentModel} resolved to catalog model ${assignment.resolvedCurrentModelId}`,
+              }
         : {
             code:
               assignment.abstention.kind === "current-model-absent"
@@ -4148,7 +4189,7 @@ function reportNewerAndPricierCandidates(
 ): void {
   const recorded = (stepId: string) => {
     const step = plan.steps.find((candidate) => candidate.stepId === stepId)!;
-    const resolution = resolveCurrentModel(known, step.currentModel);
+    const resolution = resolveStepModel(known, step);
     return {
       family: step.family,
       model:
@@ -4217,7 +4258,7 @@ function assertNeutralJudges(
   for (const { stepId, candidates: stepCandidates } of candidates) {
     if (stepCandidates.length === 0) continue;
     const step = plan.steps.find((candidate) => candidate.stepId === stepId)!;
-    const resolution = resolveCurrentModel(known, step.currentModel);
+    const resolution = resolveStepModel(known, step);
     const referenceFamily = referenceFamilyByStepId.get(stepId)!;
     for (const { id, family } of [
       ...(resolution.kind === "exact" || resolution.kind === "resolved"
@@ -4360,7 +4401,7 @@ async function executeReplay(
           emptiedByWindow: new Set<string>(),
         };
   const candidates = dropJudgeVendorCandidates(context, selection.shortlists);
-  reportShortlistAbstentions(context, plan, candidates);
+  await reportShortlistAbstentions(context, plan, candidates);
   assertPricedCandidates(routes.candidates.label, candidates);
   reportCandidateSelection(
     context,
@@ -5154,9 +5195,7 @@ function withCurrentPricing(
   return candidates.map((assignment) => {
     const step = plan.steps.find(({ stepId }) => stepId === assignment.stepId);
     const resolution =
-      step === undefined
-        ? undefined
-        : resolveCurrentModel(known, step.currentModel);
+      step === undefined ? undefined : resolveStepModel(known, step);
     return {
       ...assignment,
       ...(resolution?.kind === "exact" || resolution?.kind === "resolved"
@@ -5450,8 +5489,15 @@ async function executeConfirm(
     const configuredRecords = configuredStepRecords(config, reconciled.records);
     const orderedRecords = topologicalRecords(configuredRecords);
     const runtimeByCanonical = config.stepMap;
+    // A record keeps the model written in the code; the plan step knows the traced one.
+    const recordModel = (record: StepRecord) =>
+      resolveStepModel(catalog, {
+        currentModel: record.currentModel,
+        tracedModel: plan.steps.find(({ stepId }) => stepId === record.stepId)
+          ?.tracedModel,
+      });
     const runtimeRecords = orderedRecords.map((record) => {
-      const resolution = resolveCurrentModel(catalog, record.currentModel);
+      const resolution = recordModel(record);
       return {
         stepId: runtimeByCanonical[record.stepId]!,
         currentModel:
@@ -5553,9 +5599,14 @@ async function executeConfirm(
         const record = configuredRecords.find(
           (candidate) => candidate.stepId === stepId,
         )!;
+        const resolution = recordModel(record);
         return {
           stepId: runtimeByCanonical[stepId]!,
-          currentModel: record.currentModel!,
+          // Never send a lookup key the catalog does not know as a model.
+          currentModel:
+            resolution.source === "traces"
+              ? resolution.model.id
+              : record.currentModel!,
           candidateModel: selectedCandidateId,
         };
       });

@@ -168,6 +168,15 @@ async function initThroughReport(repo: string, traces: string) {
         JSON.parse(line) as { event?: string; code: string; message: string },
     )
     .filter(({ event }) => event === "warning");
+  const shortlist = (await readStageArtifact(storeRoot, "shortlist")) as {
+    familyPlans: FamilyPlan[];
+    steps: Array<{
+      stepId: string;
+      family: string;
+      currentModel: string | null;
+      tracedModel?: string;
+    }>;
+  };
   return {
     code: result.code,
     stderr: result.stderr,
@@ -182,6 +191,10 @@ async function initThroughReport(repo: string, traces: string) {
     callerKeyWarnings: warnings
       .filter(({ code }) => code === "caller_key_binding")
       .map(({ message }) => message),
+    messages: (code: string) =>
+      warnings
+        .filter((warning) => warning.code === code)
+        .map(({ message }) => message),
     report: await readFile(
       join(storeRoot, "project", "reports", "report.md"),
       "utf8",
@@ -196,11 +209,8 @@ async function initThroughReport(repo: string, traces: string) {
         records: StoredRecord[];
       }
     ).records,
-    plans: (
-      (await readStageArtifact(storeRoot, "shortlist")) as {
-        familyPlans: FamilyPlan[];
-      }
-    ).familyPlans,
+    plans: shortlist.familyPlans,
+    steps: shortlist.steps,
   };
 }
 
@@ -692,6 +702,126 @@ describe("helper apps on reference cases", () => {
     expect(await refusedDryRun(repo, "object-args", storeRoot)).toEqual([
       outsideCall("src/lib/llm.ts", 12),
     ]);
+  });
+
+  // Set by the first literal-key test and read by the second, which runs after it.
+  let literalKey: Awaited<ReturnType<typeof helperApp>> | undefined;
+
+  it("literal-key: replays each lookup key against the model its cases ran", async () => {
+    const app = await helperApp("literal-key", await caseLines());
+    const run = await initThroughReport(app.repo, app.traces);
+    literalKey = app;
+
+    expect(run.code, run.stderr).toBe(1);
+    expect(run.outcomes).toMatchObject({
+      "enrich-keywords": "recommend",
+      "enrich-summary": "recommend",
+      router: "recommend",
+    });
+    for (const family of ["chat-agent", "extract-invoice"]) {
+      expect(
+        run.verdicts.find(({ familyId }) => familyId === family),
+      ).toMatchObject({
+        decision: "abstain",
+        abstainReason: { reason: "bound_call_sites_not_replayable" },
+      });
+    }
+    expect(run.warnings).not.toContain("shortlist_current_model_absent");
+    expect(run.warnings).not.toContain("shortlist_current_model_resolved");
+    const notInCatalog = (family: string, site: string, key: string) =>
+      `Family ${family}: the model written at ${site} (${key}) is not in the provider catalog. The recorded cases ran acme/large-1, which is used as the current model. apply will not edit this call.`;
+    expect(run.messages("scanned_model_not_in_catalog").sort()).toEqual([
+      notInCatalog("enrich-keywords", "src/lib/enrich.ts:13", "enricher"),
+      notInCatalog("enrich-summary", "src/lib/enrich.ts:7", "enricher"),
+      notInCatalog("router", "src/lib/router.ts:15", "router"),
+    ]);
+    // The plan keeps the written key and adds the model the cases ran.
+    for (const family of textFamilies) {
+      const plan = run.plans.find(({ familyId }) => familyId === family)!;
+      const [step] = run.steps.filter((entry) => entry.family === family);
+      expect(step).toMatchObject({
+        stepId: plan.stepIds[0],
+        currentModel: family === "router" ? "router" : "enricher",
+        tracedModel: "acme/large-1",
+      });
+    }
+  });
+
+  it("literal-key: apply refuses to edit a lookup key and writes nothing", async () => {
+    if (literalKey === undefined) throw new Error("literal-key was not run");
+    const { repo, storeRoot } = literalKey;
+    // One refusal per file, before any diff: the key is never rewritten.
+    expect(await refusedDryRun(repo, "literal-key", storeRoot)).toEqual([
+      outsideCall("src/lib/enrich.ts", 13),
+      outsideCall("src/lib/router.ts", 15),
+    ]);
+  });
+
+  it("literal-key: keeps a lookup key absent when its cases ran two models", async () => {
+    // Half of router's cases ran another model, so its step has no one traced model.
+    const cases = (await caseLines()).map((line, index) =>
+      line.name === "router" && index % 2 === 0
+        ? { ...line, model: "acme/small-1" }
+        : line,
+    );
+    const { repo, traces, storeRoot } = await helperApp("literal-key", cases);
+    const stub = await startStub();
+    let result;
+    try {
+      result = await runCli(
+        [
+          "estimate",
+          "--traces",
+          traces,
+          "--base-url",
+          `http://127.0.0.1:${stub.port}/v1`,
+          "--api-key-env",
+          apiKeyEnv,
+          "--candidate",
+          "acme/small-1",
+          "--output",
+          "json",
+          "--repo",
+          repo,
+        ],
+        env,
+      );
+    } finally {
+      await stub.close();
+    }
+
+    expect(result.code, result.stderr).toBe(0);
+    const warnings = result.stderr
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { code: string; message: string });
+    expect(
+      warnings
+        .filter(({ code }) => code === "shortlist_current_model_absent")
+        .map(({ message }) => message),
+    ).toEqual([
+      "Family router: Current model is absent from the provider catalog: router",
+    ]);
+    expect(
+      warnings
+        .filter(({ code }) => code === "scanned_model_not_in_catalog")
+        .map(({ message }) => message.split(":")[0])
+        .sort(),
+    ).toEqual(["Family enrich-keywords", "Family enrich-summary"]);
+    const steps = (
+      (await readStageArtifact(storeRoot, "shortlist")) as {
+        steps: Array<{ family: string; tracedModel?: string }>;
+      }
+    ).steps;
+    expect(
+      Object.fromEntries(
+        steps.map(({ family, tracedModel }) => [family, tracedModel]),
+      ),
+    ).toEqual({
+      "enrich-keywords": "acme/large-1",
+      "enrich-summary": "acme/large-1",
+      router: undefined,
+    });
   });
 
   it("recovers an approved swap set from a store that holds derived records", async () => {
